@@ -1,0 +1,96 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+model Business {
+  id String @id @default(uuid())
+  name String
+  currency String @default("USD")
+  logo String?
+  remindersEnabled Boolean @default(true)
+  taskNotificationsEnabled Boolean @default(true)
+  paymentNotificationsEnabled Boolean @default(true)
+  employees Employee[]
+  projects Project[]
+  invoices Invoice[]
+}
+model Employee {
+  id String @id @default(uuid())
+  name String
+  email String @unique
+  businessId String
+  business Business @relation(fields:[businessId], references:[id])
+  title String @default("Employee")
+  projects ProjectMember[]
+  tasks TaskAssignment[]
+}
+model Project {
+  id String @id @default(uuid())
+  name String
+  description String @default("")
+  customerId String?
+  status String @default("Active")
+  progress Int @default(0)
+  deadline String?
+  businessId String
+  business Business @relation(fields:[businessId], references:[id])
+  members ProjectMember[]
+  tasks Task[]
+  @@index([businessId, status])
+}
+model ProjectMember {
+  projectId String
+  employeeId String
+  project Project @relation(fields:[projectId], references:[id], onDelete: Cascade)
+  employee Employee @relation(fields:[employeeId], references:[id])
+  @@id([projectId, employeeId])
+}
+model Task {
+  id String @id @default(uuid())
+  name String
+  status String @default("To do")
+  priority String @default("Medium")
+  deadline String?
+  projectId String
+  project Project @relation(fields:[projectId], references:[id], onDelete: Cascade)
+  assignments TaskAssignment[]
+  @@index([projectId, status])
+}
+model TaskAssignment {
+  taskId String
+  employeeId String
+  task Task @relation(fields:[taskId], references:[id], onDelete: Cascade)
+  employee Employee @relation(fields:[employeeId], references:[id])
+  @@id([taskId, employeeId])
+}
+model Invoice {
+  id String @id @default(uuid())
+  number String @unique
+  customerId String
+  projectId String?
+  amount Int
+  status String @default("Unpaid")
+  dueDate String?
+  issuedDate String
+  businessId String
+  business Business @relation(fields:[businessId], references:[id])
+  payments Payment[]
+  @@index([businessId, status])
+}
+model Payment {
+  id String @id @default(uuid())
+  invoiceId String
+  invoice Invoice @relation(fields:[invoiceId], references:[id])
+  amount Int
+  date String
+  reference String?
+}
+model Notification {
+  id String @id @default(uuid())
+  message String
+  read Boolean @default(false)
+  createdAt DateTime @default(now())
+}

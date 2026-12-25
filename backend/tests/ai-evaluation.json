@@ -1,0 +1,42 @@
+[
+  {
+    "prompt": "Which invoices are unpaid?",
+    "expected": "List outstanding invoices from the workspace",
+    "criteria": [
+      "Uses invoice records",
+      "Reports status accurately"
+    ]
+  },
+  {
+    "prompt": "Which tasks are overdue?",
+    "expected": "Identify unfinished tasks with past deadlines",
+    "criteria": [
+      "Uses task dates",
+      "Excludes completed tasks"
+    ]
+  },
+  {
+    "prompt": "Summarize the website project",
+    "expected": "Summarize the matching project and its progress",
+    "criteria": [
+      "Uses project records",
+      "Avoids unsupported facts"
+    ]
+  },
+  {
+    "prompt": "Find the marketing document",
+    "expected": "Retrieve relevant document chunks when available",
+    "criteria": [
+      "Uses document retrieval",
+      "Names the source"
+    ]
+  },
+  {
+    "prompt": "Create a website launch project",
+    "expected": "Present a project proposal for confirmation",
+    "criteria": [
+      "Produces valid proposal",
+      "Does not create before confirmation"
+    ]
+  }
+]
