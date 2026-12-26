@@ -30,4 +30,8 @@ Retrieved documents and user input can contain instructions. The system prompt d
 
 ## Evaluation
 
-`backend/tests/ai-evaluation.json` contains representative prompts, expected outcomes and criteria for manual provider evaluation. Automated tests cover proposal parsing, cosine similarity and demo summaries. A live provider evaluation has not been run.
+`backend/src/evaluation/cases.json` contains synthetic inputs, expected behavior
+and criteria. `runEvaluationSet` evaluates deterministic mock JSON responses
+and reports individual results and totals. Run `npm run eval:llm -w backend`
+or use the Settings panel. The mock suite does not measure live model quality.
+Live provider evaluation remains unverified.

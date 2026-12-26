@@ -22,16 +22,20 @@ Open http://127.0.0.1:5173. The API listens on port 4000. Demo data is created o
 docker compose up --build
 ```
 
-Open http://localhost:8080. Compose runs migrations and seeds an empty workspace. Docker volumes retain the data across restarts.
+Open http://127.0.0.1:8081 (the Compose port binding). Compose runs migrations and seeds an empty workspace. Docker volumes retain the data across restarts.
 
 ## Verify
 
 ```sh
 npm test
+npm run eval:llm -w backend
 npm run build
 ```
 
 Copy `.env.example` to `.env` to configure the LLM or database mode. See [setup](docs/SETUP_AND_DEPLOYMENT.md), [API](docs/API_DOCUMENTATION.md) and the [implementation report](docs/IMPLEMENTATION_REPORT.md).
+
+The evaluation command uses deterministic mock responses. Local invoice checkout
+remains a simulation and requires no payment provider.
 
 ## Documentation
 

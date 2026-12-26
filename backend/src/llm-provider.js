@@ -1,4 +1,6 @@
 
+import {setTimeout as sleep} from 'node:timers/promises';
+
 export class ProviderError extends Error {
   constructor(code, message, diagnostic = {}) {
     super(message);
@@ -268,7 +270,7 @@ export async function providerGeminiEmbedding(
 }
 
 
-export async function providerChatStream(payload, { signal, onDelta = () => {} } = {}) {
+export async function providerChatStream(payload, { signal, onDelta = () => {}, allowRetry = true } = {}) {
   const s = session(signal);
   const idle = new AbortController();
   const combined = AbortSignal.any([s.signal, idle.signal]);
@@ -277,10 +279,18 @@ export async function providerChatStream(payload, { signal, onDelta = () => {} }
   let complete = false;
 
   try {
-    const response = await open('/chat/completions', {
-      ...payload,
-      stream: true
-    }, combined);
+    let response;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        response = await open('/chat/completions', {...payload, stream: true}, combined);
+        break;
+      } catch (error) {
+        // Only retry an HTTP 503 before a successful stream has opened.
+        if (!allowRetry || attempt >= 2 || !(error instanceof ProviderError) ||
+            error.diagnostic.httpStatus !== 503) throw error;
+        await sleep(250 * 2 ** attempt + Math.floor(Math.random() * 100), undefined, {signal: combined});
+      }
+    }
 
     if (!response.body) {
       throw new ProviderError('stream', 'The AI provider returned an empty stream. Please try again.');

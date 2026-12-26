@@ -46,10 +46,55 @@ test('assistant executes a business lookup and streams once per step',async()=>{
  expect(done.usage).toEqual({input:30,output:7});expect(done.cost).toBeCloseTo(0.000044);
  expect((await store.list('conversations')).length).toBe(1);
 });
+
+test('the last allowed tool round still gets a final answer turn',async()=>{
+ for(let i=0;i<4;i++)fetchSpy.mockResolvedValueOnce(toolStream('getTasks','{"query":""}'));
+ fetchSpy.mockResolvedValueOnce(answerStream());
+ const r=await request(createApp(store)).post('/api/assistant').send({message:'Summarize tasks'}).expect(200);
+ expect(r.text).toContain('event: done');
+ expect(r.text).not.toContain('event: error');
+ expect(fetchSpy).toHaveBeenCalledTimes(5);
+ expect(JSON.parse(fetchSpy.mock.calls[4][1].body).tool_choice).toBe('none');
+});
+
+test('a tool call on the final turn stops at the step limit',async()=>{
+ for(let i=0;i<5;i++)fetchSpy.mockResolvedValueOnce(toolStream('getTasks','{"query":""}'));
+ const warn=jest.spyOn(console,'warn').mockImplementation(()=>{});
+ const list=jest.spyOn(store,'list');
+ try{
+  const r=await request(createApp(store)).post('/api/assistant').send({message:'Summarize tasks'}).expect(200);
+  expect(r.text).toContain('event: error');
+  expect(list.mock.calls.filter(([key])=>key==='tasks')).toHaveLength(4);
+  const diagnostic=JSON.parse(warn.mock.calls[0][1]);
+  expect(diagnostic).toMatchObject({stage:'tool_step_limit',category:'steps',providerTurns:5,lastTool:'getTasks'});
+ }finally{warn.mockRestore();list.mockRestore();}
+});
 test('summary parses the provider JSON response',async()=>{
  fetchSpy.mockResolvedValueOnce(json({choices:[{message:{content:'{"summary":"Three active projects."}'}}],usage:{prompt_tokens:12,completion_tokens:4}}));
  const r=await request(createApp(store)).post('/api/summary').expect(200);
  expect(r.body).toMatchObject({mode:'provider',summary:'Three active projects.'});
+});
+
+test('assistant assembles the reusable prompt and business lookup context',async()=>{
+ fetchSpy.mockResolvedValueOnce(toolStream('getInvoices','{"query":"Unpaid"}'))
+  .mockResolvedValueOnce(answerStream());
+ await request(createApp(store)).post('/api/assistant').send({message:'Show unpaid invoices'}).expect(200);
+ const [first,second]=fetchSpy.mock.calls.map(([,options])=>JSON.parse(options.body));
+ expect(first.messages[0]).toEqual({role:'system',content:systemPrompt});
+ expect(first.messages.at(-1).content).toBe('Show unpaid invoices');
+ const lookup=second.messages.find(message=>message.role==='tool');
+ expect(JSON.parse(lookup.content).every(invoice=>invoice.status!=='Paid')).toBe(true);
+ expect(JSON.parse(lookup.content).length).toBeGreaterThan(0);
+});
+
+test('business summary supplies computed workspace metrics to the provider',async()=>{
+ fetchSpy.mockResolvedValueOnce(json({choices:[{message:{content:'{"summary":"Workspace summary"}'}}],usage:{}}));
+ await request(createApp(store)).post('/api/summary').expect(200);
+ const payload=JSON.parse(fetchSpy.mock.calls[0][1].body);
+ const metrics=JSON.parse(payload.messages.find(message=>message.role==='user').content);
+ expect(metrics.customers).toBe((await store.list('customers')).length);
+ expect(metrics.activeProjects).toBe((await store.list('projects')).filter(project=>project.status==='Active').length);
+ expect(payload.response_format.type).toBe('json_object');
 });
 test('embedding client reads the provider vector',async()=>{
  fetchSpy.mockResolvedValueOnce(json({embedding:{values:[0.2,0.8]}}));
@@ -63,6 +108,16 @@ test('document lookup supplies matching chunks to the assistant',async()=>{
  expect(r.text).toContain('event: sources');expect(r.text).toContain('Launch brief');
  const result=JSON.parse(JSON.parse(fetchSpy.mock.calls[2][1].body).messages.find(m=>m.role==='tool').content);
  expect(result[0].text).toBe('Launch in April');
+});
+
+test('document lookup uses the user question when the tool query is blank',async()=>{
+ fetchSpy.mockResolvedValueOnce(toolStream('searchDocuments','{"query":"   "}'))
+  .mockResolvedValueOnce(json({embedding:{values:[1,0]}})).mockResolvedValueOnce(answerStream());
+ const r=await request(createApp(store)).post('/api/assistant').send({message:'Find the launch brief'}).expect(200);
+ expect(r.text).toContain('event: done');
+ const embeddingRequest=JSON.parse(fetchSpy.mock.calls[1][1].body);
+ expect(embeddingRequest.content.parts[0].text).toBe('Find the launch brief');
+ expect(embeddingRequest.taskType).toBe('RETRIEVAL_QUERY');
 });
 
 test('document lookup reports incompatible legacy embeddings instead of comparing them',async()=>{

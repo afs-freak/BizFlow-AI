@@ -1,8 +1,7 @@
 import axios from 'axios';
+export {money} from './ui-utils.mjs';
 
 export const api=axios.create({baseURL:import.meta.env.VITE_API_URL||'/api'});
-
-export const money=(cents,currency='USD')=>new Intl.NumberFormat('en-US',{style:'currency',currency,maximumFractionDigits:0}).format(cents/100);
 
 export const today=()=>new Date().toISOString().slice(0,10);
 

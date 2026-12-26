@@ -1,4 +1,3 @@
-import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -6,7 +5,11 @@ import express from 'express';
 import multer from 'multer';
 import pdf from 'pdf-parse/lib/pdf-parse.js';
 import {z} from 'zod';
+import {ApplicationError} from './application-error.js';
 import {parseEntity,parsePayment} from './validation.js';
+import {CheckoutError,createSandboxPaymentProvider} from './payments/sandbox-provider.js';
+import {hoistingExamples} from './utils/javascript-concepts/index.js';
+import {runEvaluationSet} from './evaluation/eval-sets.js';
 import {analytics,businessData,logActivity,notify} from './business.js';
 import {assistant,configured,embed,embeddingModel,businessSummary} from './ai.js';
 import {hashPassword,verifyPassword} from './passwords.js';
@@ -19,11 +22,19 @@ function validateBusinessBody(req,_res,next){
  try{req.businessBody=parseEntity(key,req.body);next();}catch(e){next(e);}
 }
 export function createApp(store,{io,redis}={}){
- const checkoutSessions=new Map();
- const checkoutSessionLifetimeMs=10*60*1000;
+ const checkoutProvider=createSandboxPaymentProvider();
+ const checkoutRoute=handler=>asyncRoute(async(req,res)=>{
+   try{return await handler(req,res);}
+   catch(error){
+     if(error instanceof CheckoutError)return res.status(error.status).json({error:error.message});
+     throw error;
+   }
+ });
  const app=express();app.use(express.json({limit:'1mb'}));
  app.use((req,res,next)=>{const start=Date.now();res.on('finish',()=>console.log(req.method,req.path,res.statusCode,Date.now()-start+'ms'));next();});
  app.get('/api/health',(_q,r)=>r.json({status:'ok',ai:configured()?'provider':'demo'}));
+ app.get('/api/evaluations/llm',asyncRoute(async(_q,r)=>r.json(await runEvaluationSet())));
+ app.get('/api/concepts/hoisting',(_q,r)=>r.json(hoistingExamples()));
  app.post('/api/auth/register',asyncRoute(async(req,res)=>{
    const input=z.object({
      name:z.string().trim().min(1).max(80),
@@ -106,9 +117,9 @@ export function createApp(store,{io,redis}={}){
  const changed=async(key,message)=>{await logActivity(store,message,key,io);if(redis?.isReady)await redis.del('dashboard');};
  async function references(key,v){
    for(const [field,target] of [['customerId','customers'],['projectId','projects']]){
-     if(v[field]&&!await store.get(target,v[field]))throw new Error('Related '+target+' record not found');
+     if(v[field]&&!await store.get(target,v[field]))throw new ApplicationError(404,'Related '+target+' record not found');
    }
-   for(const id of [...(v.memberIds||[]),...(v.assigneeIds||[])])if(!await store.get('employees',id))throw new Error('Employee not found');
+   for(const id of [...(v.memberIds||[]),...(v.assigneeIds||[])])if(!await store.get('employees',id))throw new ApplicationError(404,'Employee not found');
  }
  app.post('/api/:resource',validateBusinessBody,async(q,r,next)=>{if(['documents','assistant','summary'].includes(q.params.resource))return next();try{const key=q.params.resource;if(!resources.includes(key)||key==='business')return r.sendStatus(404);
   const value=q.businessBody;await references(key,value);if(key==='invoices')value.status='Unpaid';
@@ -124,12 +135,12 @@ export function createApp(store,{io,redis}={}){
   const p=parsePayment(q.body);const invoice=await store.get('invoices',q.params.id);if(!invoice)return r.sendStatus(404);
   let payment;if(store.recordPayment){payment=await store.recordPayment(invoice.id,p.amount,p.date,p.reference);}else{
     const paid=(await store.list('payments')).filter(x=>x.invoiceId===invoice.id).reduce((a,x)=>a+x.amount,0);
-    if(paid+p.amount>invoice.amount)throw new Error('Payment exceeds balance');
+    if(paid+p.amount>invoice.amount)throw new ApplicationError(409,'Payment exceeds balance');
     payment=await store.create('payments',{...p,invoiceId:invoice.id});await store.update('invoices',invoice.id,{status:paid+p.amount===invoice.amount?'Paid':'Partial'});
   }
   await changed('invoices','Payment recorded for '+invoice.number);if((await store.list('business'))[0]?.paymentNotificationsEnabled!==false)await notify(store,'Payment recorded for '+invoice.number,io);r.status(201).json(payment);
  }catch(e){next(e);}});
- app.post('/api/invoices/:id/checkout',asyncRoute(async(req,res)=>{
+ app.post('/api/invoices/:id/checkout',checkoutRoute(async(req,res)=>{
    const invoice=await store.get('invoices',req.params.id);
    if(!invoice)return res.sendStatus(404);
 
@@ -143,43 +154,33 @@ export function createApp(store,{io,redis}={}){
      return res.status(409).json({error:'Invoice has no remaining balance'});
    }
 
-   const sessionId=randomUUID();
-   const expiresAt=Date.now()+checkoutSessionLifetimeMs;
-   const session={
-     id:sessionId,
-     invoiceId:invoice.id,
-     amount:remaining,
-     currency:(await store.list('business'))[0]?.currency||'USD',
-     status:'pending',
-     expiresAt
-   };
-
-   checkoutSessions.set(sessionId,session);
+   const session=checkoutProvider.create(invoice.id,remaining,
+     (await store.list('business'))[0]?.currency||'USD');
 
    res.status(201).json({
-     sessionId,
+     sessionId:session.id,
      invoiceId:invoice.id,
      amount:remaining,
      currency:session.currency,
      status:'sandbox_pending',
-     expiresAt:new Date(expiresAt).toISOString(),
+     expiresAt:new Date(session.expiresAt).toISOString(),
      sandbox:true
    });
  }));
- app.post('/api/payments/sandbox/:sessionId/confirm',asyncRoute(async(req,res)=>{
-   const session=checkoutSessions.get(req.params.sessionId);
-   if(!session)return res.status(404).json({error:'Sandbox checkout session not found'});
-   if(session.status!=='pending')return res.status(409).json({error:'Checkout session has already been used'});
-   if(Date.now()>session.expiresAt){
-     session.status='expired';
-     return res.status(410).json({error:'Sandbox checkout session expired'});
-   }
-
-   session.status='processing';
-
+ app.post('/api/payments/sandbox/:sessionId/cancel',checkoutRoute(async(req,res)=>{
+   checkoutProvider.cancel(req.params.sessionId);
+   res.json({status:'sandbox_cancelled',sandbox:true});
+ }));
+ app.post('/api/payments/sandbox/:sessionId/fail',checkoutRoute(async(req,res)=>{
+   checkoutProvider.simulateFailure(req.params.sessionId);
+   res.json({status:'sandbox_failed',sandbox:true});
+ }));
+ app.post('/api/payments/sandbox/:sessionId/confirm',checkoutRoute(async(req,res)=>{
+   const session=checkoutProvider.begin(req.params.sessionId);
+   let recorded=false;
    try{
      const invoice=await store.get('invoices',session.invoiceId);
-     if(!invoice)throw new Error('Invoice not found');
+     if(!invoice)throw new ApplicationError(404,'Invoice not found');
 
      const payments=await store.list('payments');
      const paid=payments
@@ -188,7 +189,7 @@ export function createApp(store,{io,redis}={}){
      const remaining=invoice.amount-paid;
 
      if(!Number.isSafeInteger(remaining)||session.amount>remaining){
-       session.status='failed';
+       checkoutProvider.finish(session.id,'failed');
        return res.status(409).json({error:'Invoice balance changed; create a new checkout session'});
      }
 
@@ -203,8 +204,8 @@ export function createApp(store,{io,redis}={}){
        'SANDBOX-'+session.id
      );
 
-     session.status='completed';
-     session.paymentId=payment.id;
+     checkoutProvider.finish(session.id,'completed');
+     recorded=true;
 
      await changed('invoices','Sandbox payment recorded for '+invoice.number);
      res.status(200).json({
@@ -214,7 +215,7 @@ export function createApp(store,{io,redis}={}){
        payment
      });
    }catch(error){
-     if(session.status==='processing')session.status='pending';
+     if(!recorded)checkoutProvider.finish(session.id,'failed');
      throw error;
    }
  }));
@@ -278,6 +279,16 @@ app.get('*',(req,res,next)=>{
   })().catch(next);
 });
 
- app.use((e,_q,r,_next)=>{const message=e instanceof z.ZodError?e.issues.map(x=>x.path.join('.')+': '+x.message).join('; '):e.message;r.status(400).json({error:message||'Request failed'});});
+ app.use((e,_q,r,next)=>{
+   if(r.headersSent)return next(e);
+   if(e instanceof z.ZodError){
+     const message=e.issues.map(x=>x.path.join('.')+': '+x.message).join('; ');
+     return r.status(400).json({error:message||'Invalid request'});
+   }
+   if(e instanceof ApplicationError||e instanceof CheckoutError)return r.status(e.status).json({error:e.message});
+   if(e.type==='entity.parse.failed')return r.status(400).json({error:'Invalid JSON request'});
+   if(e.type==='entity.too.large')return r.status(413).json({error:'Request is too large'});
+   return r.status(500).json({error:'Internal server error'});
+ });
  return app;
 }

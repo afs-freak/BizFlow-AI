@@ -33,7 +33,7 @@ Copy `.env.example` to `.env` in the repository root. The server and Prisma comm
 | LLM_INPUT_COST_PER_MILLION | Estimated input price per million tokens |
 | LLM_OUTPUT_COST_PER_MILLION | Estimated output price per million tokens |
 
-The current PDF store uses the application database. The storage configuration placeholder is reserved for a future storage adapter. Authentication, Google OAuth and Razorpay credentials are not used by this build.
+The current PDF store uses the application database. The storage configuration placeholder is reserved for a future storage adapter.
 
 ## Database deployment
 
@@ -68,8 +68,22 @@ This application lacks user identity, role authorization, verified payment integ
 
 ## Compatibility
 
-The project uses React 18, Vite 6, Express 4, Prisma 6 and Mongoose 8. The lockfile records resolved package versions. The frontend is a client-rendered SPA. It does not implement server-side rendering.
+The project uses React 18, Vite 6, Express 4, Prisma 6 and Mongoose 8. The lockfile records resolved package versions. The frontend supports client rendering and an SSR build through `npm run build:ssr -w frontend`. Browser hydration remains unverified.
 
 ## AI response deadlines
 
 Set LLM_TIMEOUT_MS for the total duration of each provider request (default 120000) and LLM_STREAM_IDLE_TIMEOUT_MS for the maximum wait between stream reads (default 30000). The browser stops waiting after VITE_CHAT_TIMEOUT_MS (default 150000). Set the browser value before starting or building Vite. The chat also offers a Stop button while a response is pending.
+
+## Local sandbox and evaluation sets
+
+Invoice checkout simulates confirmation, cancellation and failure locally.
+Confirmation updates the invoice through the existing store. No external
+payment gateway is required. The previous gateway preview has been removed.
+If its migration was applied to an existing database, retain the database
+and migration history and review deployment migration compatibility before
+running migrations. This change does not delete existing database or demo data.
+
+Run `npm run eval:llm -w backend` for the deterministic evaluation report,
+or open Settings and run the LLM evaluation set. The mock responses use
+synthetic data and require no provider credentials. They do not measure live
+model quality.

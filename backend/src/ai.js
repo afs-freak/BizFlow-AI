@@ -70,13 +70,13 @@ export function cosine(a,b){
  }
  return dot/Math.sqrt(x*y);
 }
-async function runTool(name,args,store,signal){
+async function runTool(name,args,store,signal,question){
  if(name==='proposeProject')return {proposal:parseProposal(args)};
  if(!Object.hasOwn(tools,name))throw new Error('Unknown tool');
  const key=tools[name];if(key==='analytics')return analytics(await businessData(store));
  const rows=await store.list(key);
  if(key==='documents'){
-   const vector=await embed(args.query,{signal});
+   const vector=await embed(args.query||question,{signal});
    return rows.flatMap(d=>(d.chunks||[]).map(c=>{
     if(d.embeddingModel!==embeddingModel()||d.embeddingDimensions!==vector.length){
      throw new ProviderError('embedding','Some documents use unknown or incompatible embeddings. Re-index the affected documents.');
@@ -97,6 +97,8 @@ export async function assistant(req,res,store){
  res.setHeader('Content-Type','text/event-stream');res.setHeader('Cache-Control','no-cache');res.flushHeaders();
  let terminal=false;
  let stage='load_history';
+ const started=Date.now();
+ let providerTurns=0,providerMs=0,toolMs=0,lastTool;
  const send=(event,data)=>{
   if(terminal||res.destroyed||res.writableEnded)return;
   res.write('event: '+event+'\ndata: '+JSON.stringify(data)+'\n\n');
@@ -113,12 +115,19 @@ export async function assistant(req,res,store){
   }else{
    const messages=[{role:'system',content:systemPrompt},...history.slice(-12),{role:'user',content:message}];
    let finished=false;
-   for(let step=0;step<4;step++){
+   // Allow four tool rounds, then give the model one final answer turn.
+   for(let step=0;step<=4;step++){
     stage='provider_stream';
-    const result=await providerChatStream({model:process.env.LLM_MODEL||'gpt-4o-mini',messages,tools:definitions,tool_choice:'auto'},
-     {signal:controller.signal,onDelta:delta=>{answer+=delta;send('delta',delta);}});
+    const providerStart=Date.now();
+    let result;
+    providerTurns++;
+    try{
+     result=await providerChatStream({model:process.env.LLM_MODEL||'gpt-4o-mini',messages,tools:definitions,tool_choice:step===4?'none':'auto'},
+      {signal:controller.signal,allowRetry:!answer,onDelta:delta=>{answer+=delta;send('delta',delta);}});
+    }finally{providerMs+=Date.now()-providerStart;}
     usage.input+=result.usage.input;usage.output+=result.usage.output;
     if(!result.toolCalls.length){finished=true;break;}
+    if(step===4)break;
     messages.push({role:'assistant',content:result.content||null,tool_calls:result.toolCalls});
     for(const call of result.toolCalls){
      if(controller.signal.aborted)throw controller.signal.reason;
@@ -132,13 +141,19 @@ try {
 } catch {
   throw new ProviderError('tool_calls','The AI provider returned invalid tool arguments. Please try again.');
 }
-     args=parseToolArguments(call.function.name,args);stage='execute_tool';const value=await runTool(call.function.name,args,store,controller.signal);
+     args=parseToolArguments(call.function.name,args);stage='execute_tool';lastTool=call.function.name;
+     const toolStart=Date.now();let value;
+     try{value=await runTool(call.function.name,args,store,controller.signal,message);}
+     finally{toolMs+=Date.now()-toolStart;}
      if(value.proposal){proposal=value.proposal;send('proposal',proposal);}
      if(call.function.name==='searchDocuments')send('sources',[...new Set(value.map(x=>x.document))]);
      messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify(value)});
     }
    }
-   if(!finished)throw new ProviderError('steps','The assistant reached its tool step limit. Please narrow your request.');
+   if(!finished){
+    stage='tool_step_limit';
+    throw new ProviderError('steps','The assistant reached its tool step limit. Please narrow your request.');
+   }
    if(!answer.trim())throw new ProviderError('stream','The AI returned no answer. Please try again.');
   }
   if(controller.signal.aborted)return;
@@ -150,7 +165,8 @@ try {
  }catch(e){
   const category=e instanceof ProviderError?e.code:'internal';
   const errorType=e instanceof SyntaxError?'syntax':e instanceof TypeError?'type':e instanceof ProviderError?'provider':'error';
-  console.warn('[ai-assistant]',JSON.stringify({event:'assistant_failed',stage,category,errorType}));
+  console.warn('[ai-assistant]',JSON.stringify({event:'assistant_failed',stage,category,errorType,
+   providerTurns,providerMs,toolMs,elapsedMs:Date.now()-started,...(lastTool?{lastTool}:{})}));
   send('error',publicProviderMessage(e));
  }
  finally{res.off?.('close',onClose);if(!res.destroyed&&!res.writableEnded)res.end();}
