@@ -35,3 +35,28 @@ test('customer list filters by search and status',async()=>{
  expect(r.body).toHaveLength(1);
  expect(r.body[0].name).toBe('Northstar Studio');
 });
+
+describe('AI assistant request validation',()=>{
+ test('rejects empty messages',async()=>{
+  await request(app).post('/api/assistant').send({message:''}).expect(400);
+ });
+
+ test('rejects whitespace-only messages',async()=>{
+  await request(app).post('/api/assistant').send({message:'   '}).expect(400);
+ });
+
+ test('rejects messages longer than 4000 characters',async()=>{
+  await request(app).post('/api/assistant').send({message:'A'.repeat(4001)}).expect(400);
+ });
+
+ test('rejects unknown request properties',async()=>{
+  await request(app).post('/api/assistant').send({message:'Hello',admin:true}).expect(400);
+ });
+
+ test('rejects conversation IDs longer than 100 characters',async()=>{
+  await request(app).post('/api/assistant').send({
+   message:'Hello',
+   conversationId:'A'.repeat(101)
+  }).expect(400);
+ });
+});

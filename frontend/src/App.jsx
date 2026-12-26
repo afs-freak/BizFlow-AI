@@ -9,8 +9,18 @@ import Assistant from './Assistant';
 import {State} from './components';
 const nav=[['Overview','/',LayoutDashboard],['CRM','/customers',ContactRound],['Projects','/projects',Layers3],['Tasks','/tasks',CheckSquare2],['Invoices','/invoices',ReceiptText],['Documents','/documents',Files],['AI Assistant','/assistant',Sparkles],['Team','/employees',UsersRound],['Analytics','/analytics',ChartNoAxesCombined],['Settings','/settings',Settings2]];
 export default function App(){
- const [dark,setDark]=useState(()=>localStorage.getItem('theme')==='dark'),[panel,setPanel]=useState(false),[notifications,setNotifications]=useState([]),[mobile,setMobile]=useState(false),[search,setSearch]=useState(''),[results,setResults]=useState([]),[toast,setToast]=useState(''),[profile,setProfile]=useState(false),[workspace,setWorkspace]=useState('Local workspace');
- const navigate=useNavigate(),location=useLocation();
+
+const [dark,setDark]=useState(()=>typeof window!=='undefined'&&window.localStorage.getItem('theme')==='dark');
+const [workspace,setWorkspace]=useState('Local workspace');
+const [notifications,setNotifications]=useState([]);
+const [toast,setToast]=useState('');
+const [search,setSearch]=useState('');
+const [results,setResults]=useState([]);
+const [mobile,setMobile]=useState(false);
+const [panel,setPanel]=useState(false);
+const [profile,setProfile]=useState(false);
+const navigate=useNavigate(),location=useLocation();
+
  useEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light';localStorage.setItem('theme',dark?'dark':'light');},[dark]);
  useEffect(()=>{api.get('/business').then(r=>setWorkspace(r.data[0]?.name||'Local workspace')).catch(()=>{});},[location.pathname]);
  useEffect(()=>{api.get('/notifications').then(r=>setNotifications(r.data)).catch(()=>{});const socket=io(import.meta.env.VITE_SOCKET_URL||window.location.origin,{path:'/socket.io'});socket.on('notification',n=>setNotifications(old=>[n,...old]));return ()=>socket.disconnect();},[]);

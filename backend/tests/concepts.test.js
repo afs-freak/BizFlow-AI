@@ -10,3 +10,26 @@ describe('JavaScript concepts',()=>{
  test('callback and promise totals agree',async()=>{const callback=await new Promise((resolve,reject)=>callbackTotal([2,3],(e,v)=>e?reject(e):resolve(v)));expect(callback).toBe(5);expect(await totalPromise([2,3])).toBe(5);});
 });
 test('business inputs and AI proposals are validated',()=>{expect(()=>parseEntity('customers',{name:''})).toThrow();expect(()=>parseProposal({name:'x'})).toThrow();expect(cosine([1,0],[1,0])).toBe(1);});
+
+describe('AI proposal validation',()=>{
+ test('accepts valid proposals and trims whitespace',()=>{
+  expect(parseProposal({name:'  New project  ',description:'  Project details  '}))
+   .toEqual({name:'New project',description:'Project details'});
+ });
+
+ test('rejects additional properties',()=>{
+  expect(()=>parseProposal({name:'Project',description:'Details',admin:true})).toThrow();
+ });
+
+ test('rejects empty project names',()=>{
+  expect(()=>parseProposal({name:'   ',description:'Details'})).toThrow();
+ });
+
+ test('rejects names longer than 120 characters',()=>{
+  expect(()=>parseProposal({name:'A'.repeat(121),description:'Details'})).toThrow();
+ });
+
+ test('rejects descriptions longer than 2000 characters',()=>{
+  expect(()=>parseProposal({name:'Project',description:'A'.repeat(2001)})).toThrow();
+ });
+});
