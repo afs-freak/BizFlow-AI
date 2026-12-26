@@ -1,5 +1,9 @@
 ﻿import {test,expect} from '@jest/globals';
-import {parseEntity,parsePayment} from '../src/validation.js';
+import {
+  parseEntity,
+  parsePayment,
+  parseDocumentMetadata
+} from '../src/validation.js';
 
 test('customer input accepts valid data and normalizes email',()=>{
   const result=parseEntity('customers',{
@@ -55,5 +59,32 @@ test('payment reference length is limited',()=>{
     amount:1000,
     date:'2026-12-25',
     reference:'A'.repeat(121)
+  })).toThrow();
+});
+
+test('document metadata accepts valid optional references',()=>{
+  expect(parseDocumentMetadata({
+    projectId:'project-1',
+    customerId:'customer-1'
+  })).toEqual({
+    projectId:'project-1',
+    customerId:'customer-1'
+  });
+});
+
+test('document metadata rejects unexpected properties',()=>{
+  expect(()=>parseDocumentMetadata({
+    projectId:'project-1',
+    admin:true
+  })).toThrow();
+});
+
+test('document metadata rejects empty and oversized IDs',()=>{
+  expect(()=>parseDocumentMetadata({
+    customerId:'   '
+  })).toThrow();
+
+  expect(()=>parseDocumentMetadata({
+    projectId:'x'.repeat(101)
   })).toThrow();
 });

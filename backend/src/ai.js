@@ -15,6 +15,28 @@ const tools={
 const toolArgumentSchema=z.object({
  query:z.string().trim().max(4000)
 }).strict();
+const historyMessageSchema=z.object({
+ role:z.enum(['user','assistant']),
+ content:z.string().max(20000)
+}).strict();
+
+function parseConversationHistory(messages){
+ if(!Array.isArray(messages)||messages.length>100){
+  throw new ProviderError(
+   'conversation_history',
+   'Conversation history is invalid. Please start a new conversation.'
+  );
+ }
+
+ try{
+  return z.array(historyMessageSchema).parse(messages).slice(-12);
+ }catch{
+  throw new ProviderError(
+   'conversation_history',
+   'Conversation history contains invalid messages. Please start a new conversation.'
+  );
+ }
+}
 
 function parseToolArguments(name,value){
  if(name==='proposeProject')return parseProposal(value);
@@ -106,7 +128,9 @@ export async function assistant(req,res,store){
  };
  try{
   const prior=conversationId?await store.get('conversations',conversationId):null;
-  const history=Array.isArray(prior?.messages)?prior.messages:[];
+  const history=prior?.messages
+ ?parseConversationHistory(prior.messages)
+ :[];
   let answer='',proposal=null,usage={input:0,output:0};
   if(!configured()){
    const data=analytics(await businessData(store));

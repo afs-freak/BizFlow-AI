@@ -123,3 +123,19 @@
   .modal-head h2{flex:1}
   .chat-main .composer{gap:4px}
 }
+
+/* Long workspace names and generated summaries can exceed their flex items. */
+.insight-strip>div,.project-info,.settings-row>*,.activity-list>div>span:last-child,
+.deadline>span,.modal-head h2,.notification-pop button>span{
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+.notification-pop{max-height:70vh;overflow:auto}
+.search-results{left:auto;right:0;width:min(320px,calc(100vw - 24px))}
+.search-results button{overflow-wrap:anywhere}
+.search-results small{flex-shrink:0}
+@media(max-width:600px){
+  .settings-row,.pagination{flex-wrap:wrap}
+  .table-toolbar>.search-box{max-width:100%}
+  .table-toolbar>.search-box input{width:min(130px,100%)}
+}

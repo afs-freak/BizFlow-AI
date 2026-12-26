@@ -87,6 +87,7 @@ model Payment {
   amount Int
   date String
   reference String?
+  gatewayPaymentId String? @unique
 }
 model Notification {
   id String @id @default(uuid())
