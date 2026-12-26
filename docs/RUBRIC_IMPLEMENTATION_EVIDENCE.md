@@ -135,3 +135,15 @@ Live database checks used an inline test process with unique records. No reusabl
   narrow layouts and wrapping. The five CSS contract tests pass without a
   browser. A local browser preview again timed out, so visual checks and
   interaction testing at those widths remain outstanding.
+## Responsive layout verification
+
+The responsive CSS allows chat and modal headings to wrap and keeps metric
+columns within their available width on smaller screens. The static CSS tests
+passed at 375, 390, 600, 768, 1024 and 1366 px. These checks do not verify
+rendered overflow, visual appearance or browser interactions.
+
+Production and SSR builds and Prisma schema validation passed. Frontend UI
+tests passed 11/11 and local sandbox checkout tests passed 1/1. The production
+build still reports the 500 kB chunk warning.
+
+Latest responsive follow-up: eight static CSS checks passed at 320, 360, 375, 390, 600, 768, 1024 and 1366 px. Narrow-screen metric sizing, modal titles and chat spacing were adjusted. UI tests passed 11/11 and sandbox checkout 1/1. Production and SSR builds and Prisma schema validation passed. Browser visual testing remains unverified.

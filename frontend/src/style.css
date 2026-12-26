@@ -101,3 +101,41 @@
 @media(min-width:851px) and (max-width:1050px){
   .chart-grid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Let narrow layouts shrink around long workspace and conversation names. */
+@media(max-width:850px){
+  .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .modal-head,.chat-head{flex-wrap:wrap}
+  .modal-head h2,.chat-head>div,.welcome>div{min-width:0;overflow-wrap:anywhere}
+}
+@media(max-width:600px){
+  .chat-head{gap:8px;padding:12px}
+  .chat-head .secondary{white-space:normal}
+  .modal-actions{gap:8px}
+  .suggestions{min-width:0}
+  .suggestions button{min-width:0;overflow-wrap:anywhere}
+}
+
+/* Keep two dashboard metrics readable on the narrowest supported phones. */
+@media(max-width:400px){
+  .metric{padding:12px}
+  .metric strong{font-size:clamp(20px,6vw,25px)}
+  .modal-head h2{flex:1}
+  .chat-main .composer{gap:4px}
+}
+
+/* Long workspace names and generated summaries can exceed their flex items. */
+.insight-strip>div,.project-info,.settings-row>*,.activity-list>div>span:last-child,
+.deadline>span,.modal-head h2,.notification-pop button>span{
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+.notification-pop{max-height:70vh;overflow:auto}
+.search-results{left:auto;right:0;width:min(320px,calc(100vw - 24px))}
+.search-results button{overflow-wrap:anywhere}
+.search-results small{flex-shrink:0}
+@media(max-width:600px){
+  .settings-row,.pagination{flex-wrap:wrap}
+  .table-toolbar>.search-box{max-width:100%}
+  .table-toolbar>.search-box input{width:min(130px,100%)}
+}

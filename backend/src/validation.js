@@ -77,3 +77,10 @@ export function parsePayment(input){
     reference:z.string().max(120).optional()
   }).parse(input);
 }
+
+export function parseDocumentMetadata(input) {
+  return object({
+    projectId: z.string().trim().min(1).max(100).optional(),
+    customerId: z.string().trim().min(1).max(100).optional()
+  }).parse(input);
+}

@@ -79,6 +79,10 @@ Set LLM_TIMEOUT_MS for the total duration of each provider request (default 1200
 Invoice checkout simulates confirmation, cancellation and failure locally.
 Confirmation updates the invoice through the existing store. No external
 payment gateway is required. The previous gateway preview has been removed.
+The sandbox is the default provider; no payment credentials are needed.
+The checkout service coordinates invoice balances with the provider's session
+state. Sessions and the confirmation queue are held in the API process and
+are lost on restart. The queue does not coordinate multiple API processes.
 If its migration was applied to an existing database, retain the database
 and migration history and review deployment migration compatibility before
 running migrations. This change does not delete existing database or demo data.

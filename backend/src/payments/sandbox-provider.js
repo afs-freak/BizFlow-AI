@@ -1,11 +1,6 @@
 import {randomUUID} from 'node:crypto';
-
-export class CheckoutError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
+import {CheckoutError} from './provider.js';
+export {CheckoutError} from './provider.js';
 
 // Local simulation only. Sessions disappear when the API process restarts.
 export function createSandboxPaymentProvider({now = Date.now, lifetimeMs = 600000} = {}) {
@@ -23,12 +18,18 @@ export function createSandboxPaymentProvider({now = Date.now, lifetimeMs = 60000
     return session;
   }
   return {
+    name: 'sandbox',
+    isSimulation: true,
+    referencePrefix: 'SANDBOX',
     create(invoiceId, amount, currency) {
       if (!Number.isSafeInteger(amount) || amount <= 0) {
         throw new CheckoutError(409, 'Invoice has no remaining balance');
       }
       for (const [id, session] of sessions) {
-        if (now() >= session.expiresAt + lifetimeMs) sessions.delete(id);
+        // An in-flight recording must still be able to finish its session.
+        if (session.status !== 'processing' && now() >= session.expiresAt + lifetimeMs) {
+          sessions.delete(id);
+        }
       }
       const session = {id: randomUUID(), invoiceId, amount, currency,
         status: 'pending', expiresAt: now() + lifetimeMs};

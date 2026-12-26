@@ -5,14 +5,16 @@ import {unlink} from 'node:fs/promises';
 import {createStore} from '../src/store.js';
 import {createApp} from '../src/app.js';
 import {createSandboxPaymentProvider} from '../src/payments/sandbox-provider.js';
+import {createMockGatewayProvider} from '../src/payments/mock-gateway-provider.js';
 
-let app,path,store;
+let app,path,store,mockGatewayProvider;
 
 beforeEach(async()=>{
  path='work/test-'+randomUUID()+'.json';
  process.env.DEMO_DATA_FILE=path;
  store=await createStore('demo');
- app=createApp(store);
+ mockGatewayProvider=createMockGatewayProvider();
+ app=createApp(store,{mockGatewayProvider});
 });
 
 afterEach(async()=>{
@@ -135,6 +137,39 @@ test('recorded installments persist and move the invoice from partial to paid',a
  expect(payments.reduce((sum,p)=>sum+p.amount,0)).toBe(125000);
 });
 
+test('rejects duplicate gateway payment IDs without changing invoice balance', async () => {
+  const paymentId = 'pay_test_duplicate_123';
+
+  await store.recordPayment(
+    'i7',
+    25000,
+    '2026-12-24',
+    'gateway-payment-1',
+    paymentId
+  );
+
+  await expect(
+    store.recordPayment(
+      'i7',
+      25000,
+      '2026-12-24',
+      'gateway-payment-2',
+      paymentId
+    )
+  ).rejects.toThrow('Gateway payment already recorded');
+
+  const payments = (await store.list('payments'))
+    .filter(payment => payment.invoiceId === 'i7');
+
+  expect(payments.filter(
+    payment => payment.gatewayPaymentId === paymentId
+  )).toHaveLength(1);
+
+  expect(payments.reduce(
+    (total, payment) => total + payment.amount, 0
+  )).toBe(25000);
+});
+
 test('a payment recording failure is returned without completing sandbox checkout',async()=>{
  const failingStore={
   get:async()=>({id:'i7',number:'INV-7',amount:125000}),
@@ -145,4 +180,64 @@ test('a payment recording failure is returned without completing sandbox checkou
  const {body}=await request(failingApp).post('/api/invoices/i7/checkout').expect(201);
  await request(failingApp).post('/api/payments/sandbox/'+body.sessionId+'/confirm').expect(500);
  await request(failingApp).post('/api/payments/sandbox/'+body.sessionId+'/confirm').expect(409);
+});
+
+test('creates a mock gateway order for an unpaid invoice',async()=>{
+ const order=await request(app)
+  .post('/api/mock-gateway/invoices/i7/orders')
+  .expect(201);
+
+ expect(order.body.mock).toBe(true);
+ expect(order.body.invoiceId).toBe('i7');
+ expect(order.body.amount).toBe(125000);
+ expect(order.body.id).toMatch(/^mock_order_/);
+});
+
+test('rejects an invalid mock gateway payment signature',async()=>{
+ const order=(await request(app)
+  .post('/api/mock-gateway/invoices/i7/orders')
+  .expect(201)).body;
+
+ await request(app)
+  .post('/api/mock-gateway/payments/verify')
+  .send({
+   orderId:order.id,
+   paymentId:'mock_pay_invalid',
+   signature:'0'.repeat(64)
+  })
+  .expect(400);
+
+ const payments=(await store.list('payments'))
+  .filter(payment=>payment.invoiceId==='i7');
+
+ expect(payments).toHaveLength(0);
+});
+
+test('verifies a mock gateway payment and prevents duplicate recording',async()=>{
+ const order=(await request(app)
+  .post('/api/mock-gateway/invoices/i7/orders')
+  .expect(201)).body;
+
+ const paymentId='mock_pay_test_123';
+ const signature=mockGatewayProvider.createTestSignature(
+  order.id,paymentId
+ );
+
+ const result=await request(app)
+  .post('/api/mock-gateway/payments/verify')
+  .send({orderId:order.id,paymentId,signature})
+  .expect(200);
+
+ expect(result.body.status).toBe('mock_payment_completed');
+ expect(result.body.payment.gatewayPaymentId).toBe(paymentId);
+
+ await request(app)
+  .post('/api/mock-gateway/payments/verify')
+  .send({orderId:order.id,paymentId,signature})
+  .expect(409);
+
+ const payments=(await store.list('payments'))
+  .filter(payment=>payment.invoiceId==='i7');
+
+ expect(payments).toHaveLength(1);
 });

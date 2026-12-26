@@ -66,3 +66,7 @@ The external evaluator's topic mapping and score remain unconfirmed. Statuses de
 ## Verification scope
 
 Historical isolated database checks passed. The abandoned empty migration directory was removed and repository migration status was confirmed up to date. One minimal live Gemini chat request passed; streaming and embeddings remain live-unverified. Security-focused verification remains unassessed. The Assessment column follows IMPLEMENTATION_REPORT.md; Status describes implementation evidence. Supplemental sandbox checkout is excluded from rubric totals. See IMPLEMENTATION_REPORT.md for current test totals.
+
+Responsive follow-up: frontend/src/style.css and frontend/tests/responsive.test.cjs cover narrow heading wrapping and metric sizing. Six static CSS checks passed at 375, 390, 600, 768, 1024 and 1366 px. Browser layout remains unverified.
+
+Latest responsive follow-up: eight static CSS checks passed at 320, 360, 375, 390, 600, 768, 1024 and 1366 px. Narrow-screen metric sizing, modal titles and chat spacing were adjusted. UI tests passed 11/11 and sandbox checkout 1/1. Production and SSR builds and Prisma schema validation passed. Browser visual testing remains unverified.

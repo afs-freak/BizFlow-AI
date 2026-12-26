@@ -30,33 +30,40 @@ export async function createStore(mode='demo') {
         await save();
         return structuredClone(row);
       },
-      async recordPayment(invoiceId,amount,date,reference){
-        const invoice=(data.invoices||[]).find(x=>x.id===invoiceId);
-        if(!invoice)throw new ApplicationError(404,'Invoice not found');
+      async recordPayment(invoiceId,amount,date,reference,gatewayPaymentId){
+  const invoice=(data.invoices||[]).find(x=>x.id===invoiceId);
+  if(!invoice)throw new ApplicationError(404,'Invoice not found');
 
-        const paid=(data.payments||[])
-          .filter(x=>x.invoiceId===invoiceId)
-          .reduce((sum,x)=>sum+x.amount,0);
+  if(gatewayPaymentId&&(data.payments||[]).some(
+    x=>x.gatewayPaymentId===gatewayPaymentId
+  )){
+    throw new ApplicationError(409,'Gateway payment already recorded');
+  }
 
-        if(!Number.isSafeInteger(amount)||amount<=0||paid+amount>invoice.amount){
-          throw new ApplicationError(409,'Payment exceeds balance');
-        }
+  const paid=(data.payments||[])
+    .filter(x=>x.invoiceId===invoiceId)
+    .reduce((sum,x)=>sum+x.amount,0);
 
-        const payment={
-          id:randomUUID(),
-          invoiceId,
-          amount,
-          date,
-          reference,
-          createdAt:new Date().toISOString()
-        };
+  if(!Number.isSafeInteger(amount)||amount<=0||paid+amount>invoice.amount){
+    throw new ApplicationError(409,'Payment exceeds balance');
+  }
 
-        (data.payments??=[]).push(payment);
-        invoice.status=paid+amount===invoice.amount?'Paid':'Partial';
+  const payment={
+    id:randomUUID(),
+    invoiceId,
+    amount,
+    date,
+    reference,
+    ...(gatewayPaymentId?{gatewayPaymentId}:{}),
+    createdAt:new Date().toISOString()
+  };
 
-        await save();
-        return structuredClone(payment);
-      },
+  (data.payments??=[]).push(payment);
+  invoice.status=paid+amount===invoice.amount?'Paid':'Partial';
+
+  await save();
+  return structuredClone(payment);
+},
       async list(key){return structuredClone(data[key]||[]);},
       async get(key,id){return structuredClone((data[key]||[]).find(x=>x.id===id)||null);},
       async create(key,value){const row={...value,id:randomUUID(),createdAt:new Date().toISOString()};(data[key]??=[]).push(row);await save();return structuredClone(row);},
@@ -160,6 +167,55 @@ export async function createStore(mode='demo') {
     async taskReport(){return db.$queryRaw`SELECT t.id, t.name, p.name AS project, e.name AS employee FROM "Task" t JOIN "Project" p ON p.id=t."projectId" LEFT JOIN "TaskAssignment" a ON a."taskId"=t.id LEFT JOIN "Employee" e ON e.id=a."employeeId" ORDER BY t.name`;},
     async paymentReport(){return db.$queryRaw`SELECT p.id, p.amount, p.date, i.number, i."customerId" FROM "Payment" p JOIN "Invoice" i ON i.id=p."invoiceId" ORDER BY p.date DESC`;},
     async projectReport(){return db.$queryRaw`SELECT p.id, p.name, e.name AS employee FROM "Project" p LEFT JOIN "ProjectMember" m ON m."projectId"=p.id LEFT JOIN "Employee" e ON e.id=m."employeeId" ORDER BY p.name`;},
-    async recordPayment(invoiceId,amount,date,reference){return db.$transaction(async tx=>{const invoice=await tx.invoice.findUnique({where:{id:invoiceId}});if(!invoice)throw new ApplicationError(404,'Invoice not found');const paid=await tx.payment.aggregate({where:{invoiceId},_sum:{amount:true}});if(amount<=0||amount>(invoice.amount-(paid._sum.amount||0)))throw new ApplicationError(409,'Payment exceeds balance');const payment=await tx.payment.create({data:{invoiceId,amount,date,reference}});await tx.invoice.update({where:{id:invoiceId},data:{status:(paid._sum.amount||0)+amount===invoice.amount?'Paid':'Partial'}});return payment;});}
+    async recordPayment(invoiceId,amount,date,reference,gatewayPaymentId){
+  return db.$transaction(async tx=>{
+    const invoice=await tx.invoice.findUnique({
+      where:{id:invoiceId}
+    });
+
+    if(!invoice)throw new ApplicationError(404,'Invoice not found');
+
+    if(gatewayPaymentId){
+      const existing=await tx.payment.findUnique({
+        where:{gatewayPaymentId}
+      });
+
+      if(existing){
+        throw new ApplicationError(409,'Gateway payment already recorded');
+      }
+    }
+
+    const paid=await tx.payment.aggregate({
+      where:{invoiceId},
+      _sum:{amount:true}
+    });
+
+    const alreadyPaid=paid._sum.amount||0;
+
+    if(!Number.isSafeInteger(amount)||amount<=0||
+       amount>(invoice.amount-alreadyPaid)){
+      throw new ApplicationError(409,'Payment exceeds balance');
+    }
+
+    const payment=await tx.payment.create({
+      data:{
+        invoiceId,
+        amount,
+        date,
+        reference,
+        ...(gatewayPaymentId?{gatewayPaymentId}:{})
+      }
+    });
+
+    await tx.invoice.update({
+      where:{id:invoiceId},
+      data:{
+        status:alreadyPaid+amount===invoice.amount?'Paid':'Partial'
+      }
+    });
+
+    return payment;
+  });
+}
   };
 }

@@ -110,3 +110,7 @@ npm run dev
 ```
 
 Open http://127.0.0.1:5173. For the database deployment, start Docker Desktop and run `docker compose up --build`. Full Compose startup remains unverified. Isolated database integration was verified in the earlier run.
+
+Responsive follow-up: frontend/src/style.css now wraps narrow chat and modal headings and limits metric column widths. Static CSS tests passed at 375, 390, 600, 768, 1024 and 1366 px. UI tests passed 11/11 and sandbox checkout tests passed 1/1. Browser visual verification remains outstanding.
+
+Latest responsive follow-up: eight static CSS checks passed at 320, 360, 375, 390, 600, 768, 1024 and 1366 px. Narrow-screen metric sizing, modal titles and chat spacing were adjusted. UI tests passed 11/11 and sandbox checkout 1/1. Production and SSR builds and Prisma schema validation passed. Browser visual testing remains unverified.

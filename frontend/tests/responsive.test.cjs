@@ -29,7 +29,7 @@ function property(selector, name, width) {
   return value;
 }
 
-for (const width of [375, 600, 768, 1024, 1366]) {
+for (const width of [320, 360, 375, 390, 600, 768, 1024, 1366]) {
   test('responsive CSS contracts at ' + width + 'px', () => {
     assert.equal(property('.main', 'min-width', width), '0');
     assert.equal(property('.table-scroll', 'overflow', width), 'auto');
@@ -47,6 +47,24 @@ for (const width of [375, 600, 768, 1024, 1366]) {
     if (width <= 600) {
       assert.equal(property('.mobile-search-toggle', 'display', width), 'inline-grid');
       assert.equal(property('.top-actions>.search-box.search-open', 'display', width), 'flex');
+      assert.equal(property('.chat-head .secondary', 'white-space', width), 'normal');
+      assert.equal(property('.settings-row', 'flex-wrap', width), 'wrap');
+      assert.equal(property('.pagination', 'flex-wrap', width), 'wrap');
+      assert.equal(property('.table-toolbar>.search-box', 'max-width', width), '100%');
     }
+    if (width <= 850) {
+      assert.equal(property('.metrics', 'grid-template-columns', width), 'repeat(2,minmax(0,1fr))');
+      assert.equal(property('.chat-head', 'flex-wrap', width), 'wrap');
+      assert.equal(property('.modal-head', 'flex-wrap', width), 'wrap');
+    }
+    if (width <= 400) {
+      assert.equal(property('.metric strong', 'font-size', width), 'clamp(20px,6vw,25px)');
+      assert.equal(property('.modal-head h2', 'flex', width), '1');
+      assert.equal(property('.chat-main .composer', 'gap', width), '4px');
+    }
+    assert.equal(property('.insight-strip>div', 'min-width', width), '0');
+    assert.equal(property('.modal-head h2', 'overflow-wrap', width), 'anywhere');
+    assert.equal(property('.search-results', 'right', width), '0');
+    assert.equal(property('.notification-pop', 'overflow', width), 'auto');
   });
 }
