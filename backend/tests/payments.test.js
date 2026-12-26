@@ -4,13 +4,14 @@ import {randomUUID} from 'node:crypto';
 import {unlink} from 'node:fs/promises';
 import {createStore} from '../src/store.js';
 import {createApp} from '../src/app.js';
+import {createSandboxPaymentProvider} from '../src/payments/sandbox-provider.js';
 
-let app,path;
+let app,path,store;
 
 beforeEach(async()=>{
  path='work/test-'+randomUUID()+'.json';
  process.env.DEMO_DATA_FILE=path;
- const store=await createStore('demo');
+ store=await createStore('demo');
  app=createApp(store);
 });
 
@@ -18,6 +19,7 @@ afterEach(async()=>{
  try{await unlink(path);}catch(e){if(e.code!=='ENOENT')throw e;}
  delete process.env.DEMO_DATA_FILE;
 });
+
 
 test('creates a sandbox checkout for the unpaid invoice balance',async()=>{
  const checkout=await request(app)
@@ -81,4 +83,66 @@ test('rejects confirmation for an unknown sandbox session',async()=>{
   .expect(404);
 
  expect(response.body.error).toContain('not found');
+});
+
+test('cancelling checkout prevents recording a payment',async()=>{
+ const {body}=await request(app).post('/api/invoices/i7/checkout').expect(201);
+ await request(app).post('/api/payments/sandbox/'+body.sessionId+'/cancel').expect(200);
+ await request(app).post('/api/payments/sandbox/'+body.sessionId+'/confirm').expect(409);
+ const invoice=await request(app).get('/api/invoices/i7').expect(200);
+ expect(invoice.body.status).toBe('Unpaid');
+});
+
+test('expired sandbox sessions cannot be completed',()=>{
+ let time=100;
+ const provider=createSandboxPaymentProvider({now:()=>time,lifetimeMs:10});
+ const session=provider.create('invoice',100,'USD');
+ time=110;
+ expect(()=>provider.begin(session.id)).toThrow('expired');
+});
+
+test('failed sandbox sessions cannot be reused',()=>{
+ const provider=createSandboxPaymentProvider();
+ const session=provider.create('invoice',100,'USD');
+ provider.begin(session.id);
+ provider.finish(session.id,'failed');
+ expect(()=>provider.begin(session.id)).toThrow('already been used');
+});
+
+test('simulated payment failure leaves the invoice unpaid',async()=>{
+ const {body}=await request(app).post('/api/invoices/i7/checkout').expect(201);
+ const failure=await request(app).post('/api/payments/sandbox/'+body.sessionId+'/fail').expect(200);
+ expect(failure.body).toMatchObject({sandbox:true,status:'sandbox_failed'});
+ await request(app).post('/api/payments/sandbox/'+body.sessionId+'/confirm').expect(409);
+ expect((await request(app).get('/api/invoices/i7').expect(200)).body.status).toBe('Unpaid');
+});
+
+test('checkout detects a balance change before recording',async()=>{
+ const {body}=await request(app).post('/api/invoices/i7/checkout').expect(201);
+ await request(app).post('/api/invoices/i7/payments').send({amount:100,date:'2026-12-24'}).expect(201);
+ await request(app).post('/api/payments/sandbox/'+body.sessionId+'/confirm').expect(409);
+ expect((await request(app).get('/api/invoices/i7').expect(200)).body.status).toBe('Partial');
+});
+
+test('recorded installments persist and move the invoice from partial to paid',async()=>{
+ const first=await store.recordPayment('i7',25000,'2026-12-24','installment-1');
+ expect(first).toMatchObject({invoiceId:'i7',amount:25000});
+ expect((await store.get('invoices','i7')).status).toBe('Partial');
+ await store.recordPayment('i7',100000,'2026-12-25','installment-2');
+ const reopened=await createStore('demo');
+ expect((await reopened.get('invoices','i7')).status).toBe('Paid');
+ const payments=(await reopened.list('payments')).filter(p=>p.invoiceId==='i7');
+ expect(payments.reduce((sum,p)=>sum+p.amount,0)).toBe(125000);
+});
+
+test('a payment recording failure is returned without completing sandbox checkout',async()=>{
+ const failingStore={
+  get:async()=>({id:'i7',number:'INV-7',amount:125000}),
+  list:async key=>key==='business'?[{currency:'USD'}]:[],
+  recordPayment:async()=>{throw new Error('Recording failed');}
+ };
+ const failingApp=createApp(failingStore);
+ const {body}=await request(failingApp).post('/api/invoices/i7/checkout').expect(201);
+ await request(failingApp).post('/api/payments/sandbox/'+body.sessionId+'/confirm').expect(500);
+ await request(failingApp).post('/api/payments/sandbox/'+body.sessionId+'/confirm').expect(409);
 });

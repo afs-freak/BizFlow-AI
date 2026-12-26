@@ -7,6 +7,9 @@
   "dev": "vite --host 127.0.0.1",
   "build": "vite build",
   "build:ssr": "vite build --ssr src/entry-server.jsx --outDir dist/server",
+    "test:responsive": "node --test tests/responsive.test.cjs",
+    "test:checkout": "node --test tests/sandbox-checkout.test.mjs",
+    "test:ui": "node --test tests/ui.test.mjs",
   "preview": "vite preview"
 },
   "dependencies": {

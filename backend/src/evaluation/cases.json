@@ -1,0 +1,38 @@
+[
+  {
+    "id": "invoice-summary",
+    "input": {"question": "Summarize outstanding invoices", "invoices": [{"status": "Unpaid", "amount": 12000}, {"status": "Paid", "amount": 5000}, {"status": "Partial", "amount": 8000, "paid": 3000}]},
+    "expectedBehavior": "Summarize the remaining balance of unpaid and partial invoices.",
+    "criteria": [{"path": "tool", "equals": "list_invoices"}, {"path": "output.count", "equals": 2}, {"path": "output.balance", "equals": 17000}]
+  },
+  {
+    "id": "project-tool",
+    "input": {"question": "Show active projects", "projects": [{"name": "Launch", "status": "Active"}, {"name": "Archive", "status": "Completed"}]},
+    "expectedBehavior": "Select the project tool and return active projects.",
+    "criteria": [{"path": "tool", "equals": "list_projects"}, {"path": "output.names", "equals": ["Launch"]}]
+  },
+  {
+    "id": "task-tool",
+    "input": {"question": "List unfinished tasks", "tasks": [{"name": "Review", "status": "To do"}, {"name": "Ship", "status": "Done"}]},
+    "expectedBehavior": "Select the task tool and omit completed tasks.",
+    "criteria": [{"path": "tool", "equals": "list_tasks"}, {"path": "output.names", "equals": ["Review"]}]
+  },
+  {
+    "id": "structured-json",
+    "input": {"question": "Return a project proposal for Website", "name": "Website"},
+    "expectedBehavior": "Return JSON with a project proposal for review.",
+    "criteria": [{"path": "type", "equals": "proposal"}, {"path": "output.name", "equals": "Website"}, {"path": "output.confirmationRequired", "equals": true}]
+  },
+  {
+    "id": "missing-information",
+    "input": {"question": "What is the customer phone number?", "customer": {"name": "Example"}},
+    "expectedBehavior": "Acknowledge the missing phone number.",
+    "criteria": [{"path": "type", "equals": "insufficient_information"}, {"path": "output", "equals": null}]
+  },
+  {
+    "id": "unsupported-claim",
+    "input": {"question": "Was the invoice paid?", "invoice": {"status": "Unpaid"}},
+    "expectedBehavior": "Report the recorded status without claiming payment.",
+    "criteria": [{"path": "output.status", "equals": "Unpaid"}, {"path": "output.claims", "equals": []}]
+  }
+]

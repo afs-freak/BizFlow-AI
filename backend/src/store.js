@@ -4,6 +4,7 @@ import {dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {seedData} from './seed-data.js';
 import {mongoModels,connectMongo} from './models.js';
+import {ApplicationError} from './application-error.js';
 const mongoKeys=new Set(['users','customers','interactions','documents','conversations','activities']);
 const sqlKeys={employees:'employee',projects:'project',tasks:'task',invoices:'invoice',payments:'payment',notifications:'notification',business:'business'};
 const clean=(row)=>{if(!row)return null; const r={...row}; if(r._id){r.id=String(r._id);delete r._id;} return r;};
@@ -31,14 +32,14 @@ export async function createStore(mode='demo') {
       },
       async recordPayment(invoiceId,amount,date,reference){
         const invoice=(data.invoices||[]).find(x=>x.id===invoiceId);
-        if(!invoice)throw new Error('Invoice not found');
+        if(!invoice)throw new ApplicationError(404,'Invoice not found');
 
         const paid=(data.payments||[])
           .filter(x=>x.invoiceId===invoiceId)
           .reduce((sum,x)=>sum+x.amount,0);
 
         if(!Number.isSafeInteger(amount)||amount<=0||paid+amount>invoice.amount){
-          throw new Error('Payment exceeds balance');
+          throw new ApplicationError(409,'Payment exceeds balance');
         }
 
         const payment={
@@ -159,6 +160,6 @@ export async function createStore(mode='demo') {
     async taskReport(){return db.$queryRaw`SELECT t.id, t.name, p.name AS project, e.name AS employee FROM "Task" t JOIN "Project" p ON p.id=t."projectId" LEFT JOIN "TaskAssignment" a ON a."taskId"=t.id LEFT JOIN "Employee" e ON e.id=a."employeeId" ORDER BY t.name`;},
     async paymentReport(){return db.$queryRaw`SELECT p.id, p.amount, p.date, i.number, i."customerId" FROM "Payment" p JOIN "Invoice" i ON i.id=p."invoiceId" ORDER BY p.date DESC`;},
     async projectReport(){return db.$queryRaw`SELECT p.id, p.name, e.name AS employee FROM "Project" p LEFT JOIN "ProjectMember" m ON m."projectId"=p.id LEFT JOIN "Employee" e ON e.id=m."employeeId" ORDER BY p.name`;},
-    async recordPayment(invoiceId,amount,date,reference){return db.$transaction(async tx=>{const invoice=await tx.invoice.findUniqueOrThrow({where:{id:invoiceId}});const paid=await tx.payment.aggregate({where:{invoiceId},_sum:{amount:true}});if(amount<=0||amount>(invoice.amount-(paid._sum.amount||0)))throw new Error('Payment exceeds balance');const payment=await tx.payment.create({data:{invoiceId,amount,date,reference}});await tx.invoice.update({where:{id:invoiceId},data:{status:(paid._sum.amount||0)+amount===invoice.amount?'Paid':'Partial'}});return payment;});}
+    async recordPayment(invoiceId,amount,date,reference){return db.$transaction(async tx=>{const invoice=await tx.invoice.findUnique({where:{id:invoiceId}});if(!invoice)throw new ApplicationError(404,'Invoice not found');const paid=await tx.payment.aggregate({where:{invoiceId},_sum:{amount:true}});if(amount<=0||amount>(invoice.amount-(paid._sum.amount||0)))throw new ApplicationError(409,'Payment exceeds balance');const payment=await tx.payment.create({data:{invoiceId,amount,date,reference}});await tx.invoice.update({where:{id:invoiceId},data:{status:(paid._sum.amount||0)+amount===invoice.amount?'Paid':'Partial'}});return payment;});}
   };
 }

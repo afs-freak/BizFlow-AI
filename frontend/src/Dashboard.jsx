@@ -1,16 +1,20 @@
 import React,{useEffect,useState} from 'react';
 import {AreaChart,Area,CartesianGrid,XAxis,YAxis,Tooltip,ResponsiveContainer,PieChart,Pie,Cell} from 'recharts';
-import {ArrowUpRight,ArrowRight,Wallet,Users,Layers3,CheckSquare2,Sparkles,CalendarDays,Activity} from 'lucide-react';
+import {ArrowRight,Wallet,Users,Layers3,CheckSquare2,Sparkles,CalendarDays,Activity} from 'lucide-react';
 import {api,money} from './api';
 import {Card,State,Badge,Progress} from './components';
 import {Link} from 'react-router-dom';
 const colors=['#b7a7fb','#6655dc','#39bca6'];
+export const loadDashboard=client=>client.get('/dashboard').then(response=>response.data);
 export default function Dashboard(){
  const [data,setData]=useState(null),[error,setError]=useState(''),[range,setRange]=useState('7');
  const [summary,setSummary]=useState(null),[summarizing,setSummarizing]=useState(false),[summaryError,setSummaryError]=useState('');
  const summarize=async()=>{setSummarizing(true);setSummaryError('');try{setSummary((await api.post('/summary')).data);}catch(e){setSummaryError(e.message);}finally{setSummarizing(false);}};
- const load=()=>{setError('');api.get('/dashboard').then(r=>setData(r.data)).catch(e=>setError(e.message));};
+ const load=()=>{setError('');loadDashboard(api).then(setData).catch(e=>setError(e.message));};
  useEffect(load,[]);
+ return <DashboardView {...{data,error,load,summary,summarizing,summaryError,summarize,range,setRange}}/>;
+}
+export function DashboardView({data,error,load,summary,summarizing,summaryError,summarize,range,setRange}){
  if(error)return <State kind="error" text={error} onRetry={load}/>;
  if(!data)return <State kind="loading" text="Loading your overview…"/>;
  const currency=data.business?.currency||'USD';
@@ -21,7 +25,7 @@ export default function Dashboard(){
   <div className="metrics">{metrics.map(([label,value,Icon,tone,detail])=><section className="metric" key={label}><div className={'metric-icon '+tone}><Icon size={21}/></div><div className="metric-label">{label}</div><strong>{value}</strong><div className="metric-detail">{detail}</div></section>)}</div>
   <div className="chart-grid">
    <Card title="Revenue overview" subtitle="Payments received over time" action={<select className="small-select" value={range} onChange={e=>setRange(e.target.value)}><option value="7">Last 7 months</option><option value="3">Last 3 months</option></select>}>
-    <div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={data.months.slice(-Number(range))} margin={{top:12,right:12,left:0,bottom:0}}><defs><linearGradient id="rev" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#7563e7" stopOpacity={0.32}/><stop offset="100%" stopColor="#7563e7" stopOpacity={0.015}/></linearGradient></defs><CartesianGrid strokeDasharray="3 4" vertical={false} stroke="#e9eaf2"/><XAxis dataKey="month" axisLine={false} tickLine={false} tick={{fontSize:12,fill:'#82879a'}}/><YAxis width={53} axisLine={false} tickLine={false} tick={{fontSize:11,fill:'#82879a'}} tickFormatter={v=>v>=1000?(v/1000)+'k':v}/><Tooltip formatter={v=>money(v*100,currency)}/><Area type="monotone" dataKey="revenue" stroke="#6655dc" strokeWidth={3} fill="url(#rev)"/></AreaChart></ResponsiveContainer></div>
+    <div className="chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={data.months.slice(-Number(range))} margin={{top:12,right:12,left:0,bottom:0}}><defs><linearGradient id="rev" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#7563e7" stopOpacity={0.32}/><stop offset="100%" stopColor="#7563e7" stopOpacity={0.015}/></linearGradient></defs><CartesianGrid strokeDasharray="3 4" vertical={false} stroke="#e9eaf2"/><XAxis dataKey="month" minTickGap={12} axisLine={false} tickLine={false} tick={{fontSize:12,fill:'#82879a'}}/><YAxis width={53} axisLine={false} tickLine={false} tick={{fontSize:11,fill:'#82879a'}} tickFormatter={v=>v>=1000?(v/1000)+'k':v}/><Tooltip formatter={v=>money(v*100,currency)}/><Area type="monotone" dataKey="revenue" stroke="#6655dc" strokeWidth={3} fill="url(#rev)"/></AreaChart></ResponsiveContainer></div>
    </Card>
    <Card title="Task distribution" subtitle="Current workspace status">
     <div className="donut"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={data.taskDistribution} dataKey="value" innerRadius={60} outerRadius={82} paddingAngle={3} stroke="none">{data.taskDistribution.map((x,i)=><Cell key={x.name} fill={colors[i]}/>)}</Pie><Tooltip/></PieChart></ResponsiveContainer><div className="donut-label"><strong>{data.taskDistribution.reduce((a,x)=>a+x.value,0)}</strong><span>Tasks</span></div></div>
