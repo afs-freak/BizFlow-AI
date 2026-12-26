@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {useSearchParams} from 'react-router-dom';
-import {Plus,Search,Edit3,Trash2,Upload,FileText,Eye,ReceiptText,MessageSquare,Settings2,Check} from 'lucide-react';
-import {api,money,today} from './api';
+import {Plus,Search,Edit3,Trash2,Upload,FileText,Eye,ReceiptText,MessageSquare,Settings2,Check,CreditCard} from 'lucide-react';
+import {api,money,today,invoiceActivityLabel,getErrorMessage} from './api';
 import {Modal,State,Badge,Progress} from './components';
 const config={
  customers:{title:'Customer CRM',singular:'customer',desc:'Manage customer relationships and interaction history.',fields:[['name','Company name'],['contact','Contact name'],['email','Email','email'],['status','Status',['Active','Prospect','Archived']]]},
@@ -17,7 +17,7 @@ export default function ModulePage({type,onToast}){
  const c=config[type],key=type==='settings'?'business':type;
  const [params]=useSearchParams();
  const [rows,setRows]=useState(null),[lookup,setLookup]=useState({}),[error,setError]=useState(''),[search,setSearch]=useState(()=>params.get('search')||''),[filter,setFilter]=useState(''),[modal,setModal]=useState(null),[form,setForm]=useState({}),[busy,setBusy]=useState(false),[page,setPage]=useState(0),[sort,setSort]=useState('default'),[detail,setDetail]=useState(null);
- const load=()=>{setError('');Promise.all([api.get('/'+key),...refs.map(k=>api.get('/'+k))]).then(([r,...rest])=>{setRows(r.data);setLookup(Object.fromEntries(refs.map((k,i)=>[k,rest[i].data])));}).catch(e=>setError(e.message));};
+ const load=()=>{setError('');Promise.all([api.get('/'+key),...refs.map(k=>api.get('/'+k))]).then(([r,...rest])=>{setRows(r.data);setLookup(Object.fromEntries(refs.map((k,i)=>[k,rest[i].data])));}).catch(e=>setError(getErrorMessage(e,'Unable to load records.')));};
  useEffect(()=>{load();setPage(0);},[type]);
  const open=(row=null)=>{const defaults={status:type==='customers'?'Active':type==='projects'?'Planning':type==='tasks'?'To do':undefined,priority:'Medium',progress:0,memberIds:[],assigneeIds:[],issuedDate:today(),deadline:today(),dueDate:today(),currency:'USD'};setForm(row?{...row,amount:row.amount===undefined?undefined:row.amount/100}:{...defaults});setModal({kind:'edit',row});};
  const set=(name,value)=>setForm(f=>({...f,[name]:value}));
@@ -28,8 +28,28 @@ export default function ModulePage({type,onToast}){
   else {const data={...form};if(type==='invoices')data.amount=Math.round(Number(data.amount)*100);for(const f of c.fields||[]){if(f[2]==='number')data[f[0]]=Number(data[f[0]]||0);if(f[2]==='date'&&!data[f[0]])data[f[0]]=null;if(refs.includes(f[2])&&!data[f[0]])data[f[0]]=null;}
    if(modal.row)await api.put('/'+key+'/'+modal.row.id,data);else await api.post('/'+key,data);}
   setModal(null);onToast('Changes saved');load();
- }catch(e){onToast(e.response?.data?.error||e.message);}finally{setBusy(false);}};
- const remove=async row=>{setBusy(true);try{await api.delete('/'+key+'/'+row.id);setModal(null);onToast('Record deleted');load();}catch(e){onToast(e.response?.data?.error||e.message);}finally{setBusy(false);}};
+ }catch(e){onToast(getErrorMessage(e,'Unable to complete the operation.'));}finally{setBusy(false);}};
+ const startCheckout=async row=>{
+  setBusy(true);
+  try{
+   const response=await api.post('/invoices/'+row.id+'/checkout');
+   setModal({kind:'checkout',row,session:response.data});
+  }catch(e){onToast(getErrorMessage(e,'Unable to start sandbox checkout.'));}
+  finally{setBusy(false);}
+ };
+ const confirmSandboxCheckout=async()=>{
+  if(!modal?.session?.sessionId)return;
+  setBusy(true);
+  try{
+   await api.post('/payments/sandbox/'+modal.session.sessionId+'/confirm');
+   setModal(null);
+   setDetail(null);
+   load();
+   onToast('Sandbox payment recorded successfully');
+  }catch(e){onToast(getErrorMessage(e,'Sandbox payment could not be confirmed.'));}
+  finally{setBusy(false);}
+ };
+ const remove=async row=>{setBusy(true);try{await api.delete('/'+key+'/'+row.id);setModal(null);onToast('Record deleted');load();}catch(e){onToast(getErrorMessage(e,'Unable to complete the operation.'));}finally{setBusy(false);}};
  const showDetail=async row=>{setDetail({row,extra:null});const related={customers:['interactions','customerId'],projects:['tasks','projectId'],invoices:['payments','invoiceId']}[type];
  if(related){try{const r=await api.get('/'+related[0]);setDetail({row,extra:r.data.filter(x=>x[related[1]]===row.id)});}catch{setDetail({row,extra:[]});}}};
  const name=(k,id)=>lookup[k]?.find(x=>x.id===id)?.name||'—';
@@ -48,15 +68,15 @@ export default function ModulePage({type,onToast}){
  <div className="welcome"><div><div className="eyebrow"><span className="eyedot"/> WORKSPACE</div><h1>{c.title}</h1><p>{c.desc}</p></div>{primary&&<button className="primary" onClick={primary}>{type==='documents'?<Upload size={17}/>:<Plus size={17}/>} {type==='documents'?'Upload PDF':'New '+c.singular}</button>}</div>
  {error?<State kind="error" text={error} onRetry={load}/>:!rows?<State kind="loading" text="Loading records…"/>:type==='settings'?<section className="card settings-card"><h2>Business profile</h2><p>Workspace name and reporting currency.</p><div className="settings-row"><b>{rows[0]?.name}</b><span>{rows[0]?.currency}</span></div>{rows[0]&&<button className="secondary" onClick={()=>open(rows[0])}><Edit3 size={16}/> Edit profile</button>}</section>:
  <section className="card table-card"><div className="table-toolbar"><div className="search-box"><Search size={17}/><input placeholder={'Search '+c.title.toLowerCase()+'…'} value={search} onChange={e=>{setSearch(e.target.value);setPage(0);}}/></div>{type==='projects'&&<select className="small-select" value={sort} onChange={e=>setSort(e.target.value)}><option value="default">Default order</option><option value="name">Name</option><option value="deadline">Deadline</option></select>}{statuses.length>0&&<select className="small-select" value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="">All statuses</option>{statuses.map(s=><option key={s}>{s}</option>)}</select>}</div>
- {!filtered.length?<State text="No matching records."/>:<div className="table-scroll"><table><thead><tr><th>Name</th><th>Details</th><th>Status</th><th>Actions</th></tr></thead><tbody>{filtered.slice(page*10,page*10+10).map(r=><tr key={r.id}><td><div className="table-name"><span className="table-icon">{type==='documents'?<FileText size={17}/>:<ReceiptText size={17}/>}</span><b>{r.name||r.number}</b></div></td>
+ {!filtered.length?<State text="No matching records."/>:<div className="table-scroll"><table><thead><tr><th>Name</th><th>Details</th><th>Status</th><th>Actions</th></tr></thead><tbody>{filtered.slice(page*10,page*10+10).map(r=><tr key={r.id}><td><div className="table-name"><span className="table-icon">{type==='documents'?<FileText size={17}/>:<ReceiptText size={17}/>}</span><b>{type==='invoices'?invoiceActivityLabel(r.number):(r.name||r.number)}</b></div></td>
  <td>{type==='projects'?<div className="table-progress"><Progress value={r.progress}/>{r.progress}%</div>:type==='tasks'?name('projects',r.projectId):type==='invoices'?money(r.amount):type==='customers'?r.email:type==='employees'?r.title:type==='documents'?Math.ceil(r.size/1024)+' KB':'—'}</td><td>{r.status?<Badge value={r.status}/>:r.priority?<Badge value={r.priority}/>: '—'}</td>
  <td><div className="row-actions">{type==='documents'?<a className="icon-btn" href={'/api/documents/'+r.id+'/file'} target="_blank" rel="noreferrer" aria-label="View PDF"><Eye size={16}/></a>:<button className="icon-btn" onClick={()=>showDetail(r)} aria-label="View details"><Eye size={16}/></button>}
  {type!=='documents'&&<button className="icon-btn" onClick={()=>open(r)} aria-label="Edit"><Edit3 size={16}/></button>}
- {type==='invoices'&&r.status!=='Paid'&&<button className="icon-btn" onClick={()=>{setForm({amount:r.amount/100,date:today()});setModal({kind:'payment',row:r});}} aria-label="Record payment"><ReceiptText size={16}/></button>}
+  {type==='invoices'&&r.status!=='Paid'&&<><button className="icon-btn" disabled={busy} onClick={()=>startCheckout(r)} aria-label="Start sandbox checkout" title="Sandbox checkout"><CreditCard size={16}/></button><button className="icon-btn" disabled={busy} onClick={()=>{setForm({amount:r.amount/100,date:today()});setModal({kind:'payment',row:r});}} aria-label="Record payment"><ReceiptText size={16}/></button></>}
  {['customers','projects','tasks','documents'].includes(type)&&<button className="icon-btn" onClick={()=>setModal({kind:'delete',row:r})} aria-label="Delete"><Trash2 size={16}/></button>}</div></td></tr>)}</tbody></table></div>}
  <div className="pagination"><span>{filtered.length} records</span><div><button disabled={page===0} onClick={()=>setPage(page-1)}>Previous</button><button disabled={(page+1)*10>=filtered.length} onClick={()=>setPage(page+1)}>Next</button></div></div></section>}
- {modal&&<Modal title={modal.kind==='delete'?'Delete record?':modal.kind==='upload'?'Upload PDF':modal.kind==='payment'?'Record payment':modal.kind==='interaction'?'Add interaction':(modal.row?'Edit ':'New ')+c.singular} onClose={()=>setModal(null)}>
- {modal.kind==='delete'?<><p>Delete {modal.row.name||modal.row.number}? This cannot be undone.</p><div className="modal-actions"><button className="secondary" onClick={()=>setModal(null)}>Cancel</button><button className="danger" disabled={busy} onClick={()=>remove(modal.row)}>Delete</button></div></>:
+ {modal&&<Modal title={modal.kind==='delete'?'Delete record?':modal.kind==='upload'?'Upload PDF':modal.kind==='payment'?'Record payment':modal.kind==='checkout'?'Sandbox checkout':modal.kind==='interaction'?'Add interaction':(modal.row?'Edit ':'New ')+c.singular} onClose={()=>setModal(null)}>
+  {modal.kind==='checkout'?<><p><b>Sandbox payment simulation</b></p><p>Invoice: {modal.row.number}</p><p>Amount: <b>{money(modal.session.amount,modal.session.currency)}</b></p><p>Session status: {modal.session.status}</p><p>This is a simulated transaction. No real payment will be collected.</p><div className="modal-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setModal(null)}>Cancel</button><button type="button" className="primary" disabled={busy} onClick={confirmSandboxCheckout}><Check size={16}/>{busy?'Processing…':'Confirm sandbox payment'}</button></div></>:modal.kind==='delete'?<><p>Delete {modal.row.name||modal.row.number}? This cannot be undone.</p><div className="modal-actions"><button className="secondary" onClick={()=>setModal(null)}>Cancel</button><button className="danger" disabled={busy} onClick={()=>remove(modal.row)}>Delete</button></div></>:
  <form onSubmit={save}><div className="form-grid">
  {modal.kind==='edit'&&(c.fields||[]).map(field)}
  {modal.kind==='upload'&&<><label>PDF file<input type="file" accept="application/pdf,.pdf" required onChange={e=>set('file',e.target.files[0])}/></label>{field(['projectId','Project','projects'])}{field(['customerId','Customer','customers'])}</>}

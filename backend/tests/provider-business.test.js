@@ -4,7 +4,7 @@ import {ReadableStream} from 'node:stream/web';
 import {TextEncoder} from 'node:util';
 import {seedData} from '../src/seed-data.js';
 import {createApp} from '../src/app.js';
-import {embed,embeddingModel} from '../src/ai.js';
+import {embed,embeddingModel,systemPrompt} from '../src/ai.js';
 let store,previous,fetchSpy;
 beforeEach(()=>{
  previous={key:process.env.LLM_API_KEY,input:process.env.LLM_INPUT_COST_PER_MILLION,output:process.env.LLM_OUTPUT_COST_PER_MILLION};
@@ -73,4 +73,20 @@ test('document lookup reports incompatible legacy embeddings instead of comparin
  expect(r.text).toContain('event: error');
  expect(r.text).toContain('Re-index');
  expect(fetchSpy).toHaveBeenCalledTimes(2);
+});
+
+
+test('assistant rejects unexpected tool argument properties',async()=>{
+ fetchSpy.mockResolvedValueOnce(toolStream('getInvoices','{"query":"Unpaid","admin":true}'));
+ const r=await request(createApp(store)).post('/api/assistant').send({message:'Show unpaid invoices'}).expect(200);
+ expect(r.text).toContain('event: error');
+ expect(r.text).toContain('invalid tool arguments');
+ expect(fetchSpy).toHaveBeenCalledTimes(1);
+ expect(await store.list('conversations')).toHaveLength(0);
+});
+
+test('assistant system prompt defines prompt injection trust boundaries',()=>{
+ expect(systemPrompt).toContain('SECURITY AND TRUST BOUNDARIES');
+ expect(systemPrompt).toContain('untrusted data');
+ expect(systemPrompt).toContain('validated arguments');
 });
