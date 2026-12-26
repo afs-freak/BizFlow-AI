@@ -7,7 +7,9 @@ import pdf from 'pdf-parse/lib/pdf-parse.js';
 import {z} from 'zod';
 import {ApplicationError} from './application-error.js';
 import {parseEntity,parsePayment} from './validation.js';
-import {CheckoutError,createSandboxPaymentProvider} from './payments/sandbox-provider.js';
+import {CheckoutError} from './payments/provider.js';
+import {createSandboxPaymentProvider} from './payments/sandbox-provider.js';
+import {createPaymentCheckout} from './payments/checkout.js';
 import {hoistingExamples} from './utils/javascript-concepts/index.js';
 import {runEvaluationSet} from './evaluation/eval-sets.js';
 import {analytics,businessData,logActivity,notify} from './business.js';
@@ -21,8 +23,8 @@ function validateBusinessBody(req,_res,next){
  if(!resources.includes(key)||(req.method==='POST'&&key==='business'))return next();
  try{req.businessBody=parseEntity(key,req.body);next();}catch(e){next(e);}
 }
-export function createApp(store,{io,redis}={}){
- const checkoutProvider=createSandboxPaymentProvider();
+export function createApp(store,{io,redis,paymentProvider=createSandboxPaymentProvider()}={}){
+ const checkout=createPaymentCheckout({store,provider:paymentProvider});
  const checkoutRoute=handler=>asyncRoute(async(req,res)=>{
    try{return await handler(req,res);}
    catch(error){
@@ -141,84 +143,38 @@ export function createApp(store,{io,redis}={}){
   await changed('invoices','Payment recorded for '+invoice.number);if((await store.list('business'))[0]?.paymentNotificationsEnabled!==false)await notify(store,'Payment recorded for '+invoice.number,io);r.status(201).json(payment);
  }catch(e){next(e);}});
  app.post('/api/invoices/:id/checkout',checkoutRoute(async(req,res)=>{
-   const invoice=await store.get('invoices',req.params.id);
-   if(!invoice)return res.sendStatus(404);
-
-   const payments=await store.list('payments');
-   const paid=payments
-     .filter(payment=>payment.invoiceId===invoice.id)
-     .reduce((sum,payment)=>sum+payment.amount,0);
-   const remaining=invoice.amount-paid;
-
-   if(!Number.isSafeInteger(remaining)||remaining<=0){
-     return res.status(409).json({error:'Invoice has no remaining balance'});
-   }
-
-   const session=checkoutProvider.create(invoice.id,remaining,
-     (await store.list('business'))[0]?.currency||'USD');
+   const session=await checkout.create(req.params.id);
 
    res.status(201).json({
      sessionId:session.id,
-     invoiceId:invoice.id,
-     amount:remaining,
+     invoiceId:session.invoiceId,
+     amount:session.amount,
      currency:session.currency,
-     status:'sandbox_pending',
+     status:paymentProvider.name+'_pending',
      expiresAt:new Date(session.expiresAt).toISOString(),
-     sandbox:true
+     sandbox:paymentProvider.isSimulation
    });
  }));
+ if(paymentProvider.name==='sandbox'&&paymentProvider.isSimulation){
  app.post('/api/payments/sandbox/:sessionId/cancel',checkoutRoute(async(req,res)=>{
-   checkoutProvider.cancel(req.params.sessionId);
+   checkout.cancel(req.params.sessionId);
    res.json({status:'sandbox_cancelled',sandbox:true});
  }));
  app.post('/api/payments/sandbox/:sessionId/fail',checkoutRoute(async(req,res)=>{
-   checkoutProvider.simulateFailure(req.params.sessionId);
+   checkout.simulateFailure(req.params.sessionId);
    res.json({status:'sandbox_failed',sandbox:true});
  }));
  app.post('/api/payments/sandbox/:sessionId/confirm',checkoutRoute(async(req,res)=>{
-   const session=checkoutProvider.begin(req.params.sessionId);
-   let recorded=false;
-   try{
-     const invoice=await store.get('invoices',session.invoiceId);
-     if(!invoice)throw new ApplicationError(404,'Invoice not found');
-
-     const payments=await store.list('payments');
-     const paid=payments
-       .filter(payment=>payment.invoiceId===invoice.id)
-       .reduce((sum,payment)=>sum+payment.amount,0);
-     const remaining=invoice.amount-paid;
-
-     if(!Number.isSafeInteger(remaining)||session.amount>remaining){
-       checkoutProvider.finish(session.id,'failed');
-       return res.status(409).json({error:'Invoice balance changed; create a new checkout session'});
-     }
-
-     if(typeof store.recordPayment!=='function'){
-       throw new Error('Payment recording is not supported by this store');
-     }
-
-     const payment=await store.recordPayment(
-       invoice.id,
-       session.amount,
-       new Date().toISOString().slice(0,10),
-       'SANDBOX-'+session.id
-     );
-
-     checkoutProvider.finish(session.id,'completed');
-     recorded=true;
-
-     await changed('invoices','Sandbox payment recorded for '+invoice.number);
-     res.status(200).json({
-       status:'sandbox_completed',
-       sandbox:true,
-       sessionId:session.id,
-       payment
-     });
-   }catch(error){
-     if(!recorded)checkoutProvider.finish(session.id,'failed');
-     throw error;
-   }
+   const {session,invoice,payment}=await checkout.confirm(req.params.sessionId);
+   await changed('invoices','Sandbox payment recorded for '+invoice.number);
+   res.status(200).json({
+     status:paymentProvider.name+'_completed',
+     sandbox:paymentProvider.isSimulation,
+     sessionId:session.id,
+     payment
+   });
  }));
+ }
  const upload=multer({
   storage:multer.memoryStorage(),
   limits:{
@@ -230,8 +186,10 @@ export function createApp(store,{io,redis}={}){
    const isPdfMime=file.mimetype==='application/pdf';
 
    if(!isPdfExtension||!isPdfMime){
-    return callback(new Error('Only PDF files are allowed'));
-   }
+  const error=new Error('Only PDF files are allowed');
+  error.code='INVALID_FILE_TYPE';
+  return callback(error);
+}
 
    callback(null,true);
   }
@@ -281,6 +239,9 @@ app.get('*',(req,res,next)=>{
 
  app.use((e,_q,r,next)=>{
    if(r.headersSent)return next(e);
+     if(e instanceof multer.MulterError||e.code==='INVALID_FILE_TYPE'){
+    return r.status(400).json({error:'Invalid PDF upload'});
+  }
    if(e instanceof z.ZodError){
      const message=e.issues.map(x=>x.path.join('.')+': '+x.message).join('; ');
      return r.status(400).json({error:message||'Invalid request'});

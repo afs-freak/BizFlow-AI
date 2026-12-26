@@ -101,3 +101,25 @@
 @media(min-width:851px) and (max-width:1050px){
   .chart-grid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Let narrow layouts shrink around long workspace and conversation names. */
+@media(max-width:850px){
+  .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .modal-head,.chat-head{flex-wrap:wrap}
+  .modal-head h2,.chat-head>div,.welcome>div{min-width:0;overflow-wrap:anywhere}
+}
+@media(max-width:600px){
+  .chat-head{gap:8px;padding:12px}
+  .chat-head .secondary{white-space:normal}
+  .modal-actions{gap:8px}
+  .suggestions{min-width:0}
+  .suggestions button{min-width:0;overflow-wrap:anywhere}
+}
+
+/* Keep two dashboard metrics readable on the narrowest supported phones. */
+@media(max-width:400px){
+  .metric{padding:12px}
+  .metric strong{font-size:clamp(20px,6vw,25px)}
+  .modal-head h2{flex:1}
+  .chat-main .composer{gap:4px}
+}
