@@ -2,11 +2,13 @@
   "name": "frontend",
   "private": true,
   "type": "module",
-  "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "build": "vite build",
-    "preview": "vite preview"
-  },
+
+"scripts": {
+  "dev": "vite --host 127.0.0.1",
+  "build": "vite build",
+  "build:ssr": "vite build --ssr src/entry-server.jsx --outDir dist/server",
+  "preview": "vite preview"
+},
   "dependencies": {
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

@@ -26,5 +26,5 @@ export function seedData() {
     status:i<6?'Paid':'Unpaid',issuedDate:month(i-5<0?i-5:0),dueDate:date(i<6?-10: i+2)
   }));
   const payments=invoices.filter(i=>i.status==='Paid').map(i=>({id:'pay'+i.id,invoiceId:i.id,amount:i.amount,date:i.issuedDate}));
-  return {customers,employees,projects,tasks,invoices,payments,documents:[],interactions:[],conversations:[],activities:[],notifications:[],business:[{id:'business',name:'Acme Workspace',currency:'USD'}]};
+  return {users:[],customers,employees,projects,tasks,invoices,payments,documents:[],interactions:[],conversations:[],activities:[],notifications:[],business:[{id:'business',name:'Acme Workspace',currency:'USD'}]};
 }

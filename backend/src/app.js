@@ -1,3 +1,7 @@
+import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import express from 'express';
 import multer from 'multer';
 import pdf from 'pdf-parse/lib/pdf-parse.js';
@@ -5,6 +9,8 @@ import {z} from 'zod';
 import {parseEntity,parsePayment} from './validation.js';
 import {analytics,businessData,logActivity,notify} from './business.js';
 import {assistant,configured,embed,embeddingModel,businessSummary} from './ai.js';
+import {hashPassword,verifyPassword} from './passwords.js';
+import {issueToken,authenticateToken} from './auth.js';
 const resources=['customers','employees','projects','tasks','invoices','interactions','business'];
 const asyncRoute=handler=>(req,res,next)=>Promise.resolve().then(()=>handler(req,res,next)).catch(next);
 function validateBusinessBody(req,_res,next){
@@ -13,9 +19,63 @@ function validateBusinessBody(req,_res,next){
  try{req.businessBody=parseEntity(key,req.body);next();}catch(e){next(e);}
 }
 export function createApp(store,{io,redis}={}){
+ const checkoutSessions=new Map();
+ const checkoutSessionLifetimeMs=10*60*1000;
  const app=express();app.use(express.json({limit:'1mb'}));
  app.use((req,res,next)=>{const start=Date.now();res.on('finish',()=>console.log(req.method,req.path,res.statusCode,Date.now()-start+'ms'));next();});
  app.get('/api/health',(_q,r)=>r.json({status:'ok',ai:configured()?'provider':'demo'}));
+ app.post('/api/auth/register',asyncRoute(async(req,res)=>{
+   const input=z.object({
+     name:z.string().trim().min(1).max(80),
+     email:z.string().trim().email().max(254).transform(v=>v.toLowerCase()),
+     password:z.string().min(8).max(72)
+   }).parse(req.body);
+
+   const passwordHash=await hashPassword(input.password);
+
+   let user;
+   try{
+     user=await store.createUser({
+       name:input.name,
+       email:input.email,
+       passwordHash
+     });
+   }catch(error){
+     if(error.code==='DUPLICATE_EMAIL'){
+       return res.status(409).json({error:'Email already registered'});
+     }
+     throw error;
+   }
+
+   const token=issueToken(user);
+   res.status(201).json({
+     token,
+     user:{id:user.id,name:user.name,email:user.email}
+   });
+ }));
+
+ app.post('/api/auth/login',asyncRoute(async(req,res)=>{
+   const input=z.object({
+     email:z.string().trim().email().max(254).transform(v=>v.toLowerCase()),
+     password:z.string().min(1).max(72)
+   }).parse(req.body);
+
+   const user=await store.findUserByEmail(input.email);
+
+   if(!user||!await verifyPassword(input.password,user.passwordHash)){
+     return res.status(401).json({error:'Invalid email or password'});
+   }
+
+   const token=issueToken(user);
+   res.json({
+     token,
+     user:{id:user.id,name:user.name,email:user.email}
+   });
+ }));
+
+ app.get('/api/auth/me',authenticateToken,(req,res)=>{
+   res.json({user:{id:req.user.id}});
+ });
  app.get('/api/dashboard',asyncRoute(async(_q,r)=>{
    if(redis?.isReady){const cached=await redis.get('dashboard');if(cached)return r.json(JSON.parse(cached));}
    const d=await businessData(store);const result={...analytics(d),activities:d.activities.slice(-8).reverse(),business:d.business[0]};
@@ -69,9 +129,117 @@ export function createApp(store,{io,redis}={}){
   }
   await changed('invoices','Payment recorded for '+invoice.number);if((await store.list('business'))[0]?.paymentNotificationsEnabled!==false)await notify(store,'Payment recorded for '+invoice.number,io);r.status(201).json(payment);
  }catch(e){next(e);}});
- const upload=multer({storage:multer.memoryStorage()});
+ app.post('/api/invoices/:id/checkout',asyncRoute(async(req,res)=>{
+   const invoice=await store.get('invoices',req.params.id);
+   if(!invoice)return res.sendStatus(404);
+
+   const payments=await store.list('payments');
+   const paid=payments
+     .filter(payment=>payment.invoiceId===invoice.id)
+     .reduce((sum,payment)=>sum+payment.amount,0);
+   const remaining=invoice.amount-paid;
+
+   if(!Number.isSafeInteger(remaining)||remaining<=0){
+     return res.status(409).json({error:'Invoice has no remaining balance'});
+   }
+
+   const sessionId=randomUUID();
+   const expiresAt=Date.now()+checkoutSessionLifetimeMs;
+   const session={
+     id:sessionId,
+     invoiceId:invoice.id,
+     amount:remaining,
+     currency:(await store.list('business'))[0]?.currency||'USD',
+     status:'pending',
+     expiresAt
+   };
+
+   checkoutSessions.set(sessionId,session);
+
+   res.status(201).json({
+     sessionId,
+     invoiceId:invoice.id,
+     amount:remaining,
+     currency:session.currency,
+     status:'sandbox_pending',
+     expiresAt:new Date(expiresAt).toISOString(),
+     sandbox:true
+   });
+ }));
+ app.post('/api/payments/sandbox/:sessionId/confirm',asyncRoute(async(req,res)=>{
+   const session=checkoutSessions.get(req.params.sessionId);
+   if(!session)return res.status(404).json({error:'Sandbox checkout session not found'});
+   if(session.status!=='pending')return res.status(409).json({error:'Checkout session has already been used'});
+   if(Date.now()>session.expiresAt){
+     session.status='expired';
+     return res.status(410).json({error:'Sandbox checkout session expired'});
+   }
+
+   session.status='processing';
+
+   try{
+     const invoice=await store.get('invoices',session.invoiceId);
+     if(!invoice)throw new Error('Invoice not found');
+
+     const payments=await store.list('payments');
+     const paid=payments
+       .filter(payment=>payment.invoiceId===invoice.id)
+       .reduce((sum,payment)=>sum+payment.amount,0);
+     const remaining=invoice.amount-paid;
+
+     if(!Number.isSafeInteger(remaining)||session.amount>remaining){
+       session.status='failed';
+       return res.status(409).json({error:'Invoice balance changed; create a new checkout session'});
+     }
+
+     if(typeof store.recordPayment!=='function'){
+       throw new Error('Payment recording is not supported by this store');
+     }
+
+     const payment=await store.recordPayment(
+       invoice.id,
+       session.amount,
+       new Date().toISOString().slice(0,10),
+       'SANDBOX-'+session.id
+     );
+
+     session.status='completed';
+     session.paymentId=payment.id;
+
+     await changed('invoices','Sandbox payment recorded for '+invoice.number);
+     res.status(200).json({
+       status:'sandbox_completed',
+       sandbox:true,
+       sessionId:session.id,
+       payment
+     });
+   }catch(error){
+     if(session.status==='processing')session.status='pending';
+     throw error;
+   }
+ }));
+ const upload=multer({
+  storage:multer.memoryStorage(),
+  limits:{
+   fileSize:10*1024*1024,
+   files:1
+  },
+  fileFilter:(_req,file,callback)=>{
+   const isPdfExtension=/\.pdf$/i.test(file.originalname);
+   const isPdfMime=file.mimetype==='application/pdf';
+
+   if(!isPdfExtension||!isPdfMime){
+    return callback(new Error('Only PDF files are allowed'));
+   }
+
+   callback(null,true);
+  }
+ });
  app.post('/api/documents',upload.single('file'),async(q,r,next)=>{try{
   if(!q.file)return r.status(400).json({error:'Choose a PDF file'});
+  if(q.file.buffer.length<5||q.file.buffer.subarray(0,5).toString()!=='%PDF-'){
+   return r.status(400).json({error:'Invalid PDF file signature'});
+  }
   const parsed=await pdf(q.file.buffer);const text=parsed.text||'';const chunks=[];
   for(let i=0;i<text.length;i+=1200){const part=text.slice(i,i+1200);chunks.push({text:part,vector:await embed(part,{taskType:'RETRIEVAL_DOCUMENT'})});}
   const dimensions=chunks[0]?.vector.length||0;
@@ -83,6 +251,33 @@ export function createApp(store,{io,redis}={}){
  app.patch('/api/notifications/:id',async(q,r,next)=>{try{const row=await store.update('notifications',q.params.id,{read:true});return row?r.json(row):r.sendStatus(404);}catch(e){next(e);}});
  app.post('/api/summary',(_q,r,next)=>businessSummary(store).then(x=>r.json(x)).catch(next));
  app.post('/api/assistant',(q,r,next)=>assistant(q,r,store).catch(next));
+
+ // Serve the production frontend assets.
+ const appDirectory=path.dirname(fileURLToPath(import.meta.url));
+const frontendDist=path.resolve(appDirectory,'../../frontend/dist');
+ app.use('/assets',express.static(path.join(frontendDist,'assets')));
+
+ // Keep unknown API routes as API 404 responses.
+ app.use('/api',(_req,res)=>res.sendStatus(404));
+
+ // Render React pages on the server.
+
+app.get('*',(req,res,next)=>{
+  (async()=>{
+    const template=readFileSync(path.join(frontendDist,'index.html'),'utf8');
+    const serverEntry=pathToFileURL(path.join(frontendDist,'server','entry-server.js')).href;
+    const {render}=await import(serverEntry);
+    const {html}=render(req.originalUrl);
+
+    const page=template.replace(
+      '<div id="root"></div>',
+      `<div id="root">${html}</div>`
+    );
+
+    res.status(200).type('html').send(page);
+  })().catch(next);
+});
+
  app.use((e,_q,r,_next)=>{const message=e instanceof z.ZodError?e.issues.map(x=>x.path.join('.')+': '+x.message).join('; '):e.message;r.status(400).json({error:message||'Request failed'});});
  return app;
 }
