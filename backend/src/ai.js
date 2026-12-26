@@ -12,14 +12,21 @@ const tools={
  getCustomers:'customers',getProjects:'projects',getTasks:'tasks',getInvoices:'invoices',
  getBusinessAnalytics:'analytics',searchDocuments:'documents'
 };
+// Normalize and sanitize untrusted text before processing.
+function sanitizeInput(value){
+ return value
+  .normalize('NFKC')
+  .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/g,'')
+  .trim();
+}
 const toolArgumentSchema=z.object({
- query:z.string().trim().max(4000)
-}).strict();
-const historyMessageSchema=z.object({
- role:z.enum(['user','assistant']),
- content:z.string().max(20000)
+ query:z.string().transform(sanitizeInput).pipe(z.string().max(4000))
 }).strict();
 
+const historyMessageSchema=z.object({
+ role:z.enum(['user','assistant']),
+ content:z.string().transform(sanitizeInput).pipe(z.string().max(20000))
+}).strict();
 function parseConversationHistory(messages){
  if(!Array.isArray(messages)||messages.length>100){
   throw new ProviderError(
@@ -63,8 +70,8 @@ SECURITY AND TRUST BOUNDARIES:
 - Project creation must remain a proposal requiring explicit user confirmation.`;
 export function parseProposal(value){
  return z.object({
-  name:z.string().trim().min(1).max(120),
-  description:z.string().trim().max(2000)
+  name:z.string().transform(sanitizeInput).pipe(z.string().min(1).max(120)),
+  description:z.string().transform(sanitizeInput).pipe(z.string().max(2000))
  }).strict().parse(value);
 }
 
@@ -110,9 +117,9 @@ async function runTool(name,args,store,signal,question){
 }
 export async function assistant(req,res,store){
  const {message,conversationId}=z.object({
-  message:z.string().trim().min(1).max(4000),
-  conversationId:z.string().max(100).optional()
- }).strict().parse(req.body);
+ message:z.string().transform(sanitizeInput).pipe(z.string().min(1).max(4000)),
+ conversationId:z.string().max(100).optional()
+}).strict().parse(req.body);
  const controller=new AbortController();
  const onClose=()=>{if(!res.writableEnded)controller.abort();};
  res.on?.('close',onClose);
